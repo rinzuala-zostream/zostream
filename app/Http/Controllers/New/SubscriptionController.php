@@ -93,11 +93,34 @@ class SubscriptionController extends Controller
                 });
             }
 
+            // Apply priority before pagination so active access cannot be hidden on later pages.
+            if ($request->boolean('active_first')) {
+                $at = now();
+                $query->orderByRaw(
+                    "CASE WHEN is_active = 1 AND start_at <= ? AND ((expiry_mode = 'instant' AND end_at > ?)
+                    OR (expiry_mode IS NULL AND end_at >= ?)) THEN 0 ELSE 1 END",
+                    [$at, $at, $at->copy()->startOfDay()]
+                );
+            }
             $query->orderBy($sortBy, $sortDirection);
+            if ($sortBy !== 'id') $query->orderByDesc('id');
+            $subscriptions = $query->paginate($perPage);
+            if ($request->boolean('include_timestamps')) {
+                $subscriptions->getCollection()->transform(function (Subscription $subscription) {
+                    $status = !$subscription->is_active ? 'Inactive'
+                        : ($subscription->isActive() ? 'Active'
+                            : ($subscription->start_at?->isFuture() ? 'Scheduled' : 'Expired'));
+                    return array_replace($subscription->toArray(), [
+                        'start_at' => $subscription->start_at?->format('Y-m-d H:i:s'),
+                        'end_at' => $subscription->end_at?->format('Y-m-d H:i:s'),
+                        'access_status' => $status,
+                    ]);
+                });
+            }
 
             return $this->respond([
                 'status' => 'success',
-                'data' => $query->paginate($perPage)
+                'data' => $subscriptions
             ]);
 
         } catch (\Exception $e) {

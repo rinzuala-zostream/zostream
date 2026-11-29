@@ -18,10 +18,11 @@ let version = 0;
 const devices = ['mobile', 'tv', 'desktop', 'browser'];
 const orderedSubscriptions = computed(() => [...subscriptions.value].sort((left, right) => {
     const rank = item => { const index = devices.indexOf(item.plan?.device_type); return index < 0 ? devices.length : index; };
-    return rank(left) - rank(right);
+    return Number(status(right) === 'Active') - Number(status(left) === 'Active') || rank(left) - rank(right);
 }));
 function dataOf(response) { return response?.data ?? response; }
 function status(subscription) {
+    if (subscription.access_status) return subscription.access_status;
     if (!subscription.is_active) return 'Inactive';
     if (!subscription.end_at) return 'No expiry date';
     const end = new Date(subscription.end_at);
@@ -40,7 +41,7 @@ async function load(nextPage = 1) {
             if (current !== version) return;
             user.value = record;
         }
-        const result = dataOf(await api(`/admin/subscriptions${queryString({ user_id: uid, device_type: device.value, page: nextPage, per_page: 20 })}`));
+        const result = dataOf(await api(`/admin/subscriptions${queryString({ user_id: uid, device_type: device.value, page: nextPage, per_page: 20, active_first: 1, include_timestamps: 1 })}`));
         if (current !== version) return;
         subscriptions.value = Array.isArray(result) ? result : result?.data || [];
         page.value = result?.current_page || nextPage; lastPage.value = result?.last_page || 1;
@@ -93,7 +94,7 @@ onBeforeUnmount(() => version++);
             <div v-else class="subscriber-plan-grid">
                 <article v-for="subscription in orderedSubscriptions" :key="subscription.id" class="admin-panel subscriber-plan">
                     <header><div><p>{{ deviceTypeLabel(subscription.plan?.device_type) }}</p><h3>{{ subscription.plan?.name || `Plan ${subscription.plan_id}` }}</h3></div><span class="admin-pill" :class="{ 'is-active': status(subscription) === 'Active' }">{{ status(subscription) }}</span></header>
-                    <dl><div><dt>Starts</dt><dd>{{ formatAdminDate(subscription.start_at) }}</dd></div><div><dt>Expires</dt><dd>{{ formatAdminDate(subscription.end_at) }}</dd></div><div><dt>Devices</dt><dd>{{ subscription.devices?.length || 0 }}<template v-if="subscription.plan?.device_limit"> / {{ subscription.plan.device_limit }}</template></dd></div><div><dt>Subscription ID</dt><dd>#{{ subscription.id }}</dd></div></dl>
+                    <dl><div><dt>Starts</dt><dd>{{ formatAdminDate(subscription.start_at, true) }}</dd></div><div><dt>Expires</dt><dd>{{ formatAdminDate(subscription.end_at, true) }}</dd></div><div><dt>Devices</dt><dd>{{ subscription.devices?.length || 0 }}<template v-if="subscription.plan?.device_limit"> / {{ subscription.plan.device_limit }}</template></dd></div><div><dt>Subscription ID</dt><dd>#{{ subscription.id }}</dd></div></dl>
                     <footer><RouterLink :to="{ path: `/manage/subscriptions/${subscription.id}`, query: { user: user.uid } }" class="admin-secondary compact"><AdminIcon name="edit" /> Edit subscription</RouterLink><button type="button" class="admin-danger compact" :disabled="deleting !== null" @click="remove(subscription)">{{ deleting === subscription.id ? 'Deleting…' : 'Delete' }}</button></footer>
                 </article>
             </div>

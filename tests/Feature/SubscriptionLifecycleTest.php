@@ -357,4 +357,31 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertFalse($future->fresh()->isActive());
     }
 
+    public function test_admin_list_prioritizes_active_access_before_pagination_and_preserves_timestamps(): void
+    {
+        $plan=$this->plan();
+        $base=['user_id'=>'alice','plan_id'=>$plan->id,'start_at'=>now()->subDays(3),
+            'end_at'=>now()->addDays(27),'expiry_mode'=>'instant'];
+        Subscription::create($base+['is_active'=>false,'created_at'=>now()->addDay()]);
+        Subscription::create(array_replace($base,['is_active'=>true,'end_at'=>now()->subSecond(),'created_at'=>now()]));
+        $active=Subscription::create($base+['is_active'=>true,'created_at'=>now()->subDay()]);
+        Subscription::create(array_replace($base,['is_active'=>true,'start_at'=>now()->addDay(),'created_at'=>now()]));
+        $controller=new \App\Http\Controllers\New\SubscriptionController(
+            \Mockery::mock(\App\Http\Controllers\RazorpayController::class),
+            \Mockery::mock(\App\Http\Controllers\NewStreamController::class));
+        $request=\Illuminate\Http\Request::create('/subscriptions','GET',[
+            'user_id'=>'alice','per_page'=>1,'active_first'=>1,'include_timestamps'=>1]);
+        $response=$controller->index($request);
+        $this->assertSame(200,$response->getStatusCode(),$response->getContent());
+        $page=$response->getData(true)['data'];
+        $this->assertSame(4,$page['total']);
+        $this->assertSame($active->id,$page['data'][0]['id']);
+        $this->assertSame('Active',$page['data'][0]['access_status']);
+        $this->assertSame('2026-11-26 15:12:34',$page['data'][0]['start_at']);
+        $this->assertSame('2026-12-26 15:12:34',$page['data'][0]['end_at']);
+        $legacy=$controller->index(\Illuminate\Http\Request::create('/subscriptions','GET',['user_id'=>'alice','sort_by'=>'id','sort_direction'=>'asc']));
+        $this->assertSame('November 26, 2026',$legacy->getData(true)['data']['data'][0]['start_at']);
+        $this->assertArrayNotHasKey('access_status',$legacy->getData(true)['data']['data'][0]);
+    }
+
 }
