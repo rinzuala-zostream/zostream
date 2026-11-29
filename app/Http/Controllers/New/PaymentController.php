@@ -79,7 +79,6 @@ class PaymentController extends Controller
 
         foreach ($pendingPayments as $payment) {
 
-            DB::beginTransaction();
 
             try {
 
@@ -117,107 +116,26 @@ class PaymentController extends Controller
 
                 if ($paymentSuccess) {
 
-                    // 🔹 If subscription → calculate expiry
-                    if ($payment->movie_id === null) {
-
-                        $plan = Plan::find($payment->plan_id);
-
-                        if (!$plan) {
-                            return response()->json([
-                                'status' => 'error',
-                                'message' => 'Invalid plan ID'
-                            ], 404);
-                        }
-
-                        $startAt = now();
-                        $subscription = Subscription::activeForUserAndDeviceType($uid, $plan->device_type)
-                            ->lockForUpdate()
-                            ->first();
-                        $endAt = $this->subscriptionEndAtFromPaymentHistory(
-                            $payment,
-                            $subscription,
-                            $startAt,
-                            $plan->duration_days
-                        );
-
-                        if ($subscription) {
-                            $updates = [
-                                'plan_id' => $plan->id,
-                                'end_at' => $endAt,
-                                'is_active' => true,
-                            ];
-
-                            if (Subscription::endAtIsExpired($subscription->end_at)) {
-                                $updates['start_at'] = $startAt;
-                            }
-
-                            $subscription->update($updates);
-                        } else {
-                            $subscription = Subscription::create([
-                                'user_id' => $uid,
-                                'plan_id' => $plan->id,
-                                'start_at' => $startAt,
-                                'end_at' => $endAt,
-                                'is_active' => true,
-                            ]);
-                        }
-
-                        // 🔹 Update payment (single update block)
-                        $payment->update([
-                            'subscription_id' => $subscription->id,
-                            'status' => 'success',
-                        ]);
-
-                        $renewDevice = $this->resolveRenewDevice($uid, $plan->device_type, $deviceId);
-                        $renewDeviceId = $renewDevice?->device_token ?? $deviceId;
-                        $renewDeviceType = $renewDevice?->device_type ?? $deviceType ?? $plan->device_type;
-
-                        if ($renewDeviceId) {
-                            $fakeRequest = new Request([
-                                'user_id' => $uid,
-                                'device_id' => $renewDeviceId,
-                                'subscription_id' => $subscription->id,
-                                'device_type' => $renewDeviceType,
-                            ]);
-
-                            $this->streamEventController->renew($fakeRequest);
-                        }
-                    }
-
-                    // 🔹 If PPV → grant access
-                    if ($payment->movie_id) {
-                        $meta = is_array($payment->meta) ? $payment->meta : [];
-                        $meta['device_token'] = $meta['device_token'] ?? $deviceId;
-                        $meta['device_type'] = $meta['device_type'] ?? strtolower(trim((string) $deviceType));
-
-                        $payment->update([
-                            'status' => 'success',
-                            'payment_date' => now(),
-                            'expiry_date' => Carbon::now()->addDays(7), // 7-day access for PPV
-                            'meta' => $meta,
-                        ]);
-                    }
+                    $meta = is_array($payment->meta) ? $payment->meta : [];
+                    $payment->meta = $meta + ['device_token' => $deviceId, 'device_type' => $deviceType];
+                    $this->processGatewayPayment($payment, true);
 
                     $successCount++;
 
-                    DB::commit();
                 } elseif ($paymentPending) {
 
                     // Razorpay can report pending briefly after its success callback.
                     // Keep the record retryable instead of turning a valid payment into failed.
-                    DB::commit();
                     $pendingCount++;
 
                 } else {
 
-                    $payment->update(['status' => 'failed']);
-                    DB::commit();
+                    $this->processGatewayPayment($payment, false);
                     $failureCount++;
                 }
 
             } catch (\Exception $e) {
 
-                DB::rollBack();
                 Log::error('Payment processing failed', [
                     'payment_id' => $payment->id ?? null,
                     'error' => $e->getMessage(),
@@ -283,10 +201,11 @@ class PaymentController extends Controller
             ]);
         }
 
-        $payment = PaymentHistory::where('transaction_id', $orderId)
+        $payments = PaymentHistory::where('transaction_id', $orderId)
             ->where('payment_gateway', 'razorpay')
-            ->latest()
-            ->first();
+            ->orderBy('id')
+            ->get();
+        $payment = $payments->last();
 
         if (!$payment) {
             Log::warning('Razorpay webhook payment record not found; requesting retry', [
@@ -304,7 +223,10 @@ class PaymentController extends Controller
         $successful = in_array($event, $successEvents, true);
 
         try {
-            $result = $this->processGatewayPayment($payment, $successful);
+            $result = [];
+            foreach ($payments as $line) {
+                $result = $this->processGatewayPayment($line, $successful);
+            }
             $qrResult = $this->updateQrSessionFromRazorpayWebhook(
                 $request,
                 $successful ? 'payment_completed' : 'failed',
@@ -351,137 +273,51 @@ class PaymentController extends Controller
 
     private function processGatewayPayment(PaymentHistory $payment, bool $successful): array
     {
-        DB::beginTransaction();
-
-        try {
-            $payment = PaymentHistory::whereKey($payment->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
+        $context = is_array($payment->meta) ? $payment->meta : [];
+        $result = DB::transaction(function () use ($payment, $successful, $context) {
+            $lifecycle = app(\App\Services\SubscriptionLifecycleService::class);
+            $lifecycle->lockAccount((string) $payment->user_id);
+            $payment = PaymentHistory::whereKey($payment->id)->lockForUpdate()->firstOrFail();
             if ($payment->status === 'success') {
-                DB::commit();
-                if ($freshPayment = $payment->fresh()) {
-                    $this->invoiceService->sendWhatsAppInvoice($freshPayment);
-                }
-
-                return [
-                    'message' => 'Payment already processed',
-                    'already_processed' => true,
-                ];
+                return ['message' => 'Payment already processed', 'already_processed' => true];
             }
-
-            if (!$successful) {
+            if ($payment->status === 'refunded') {
+                throw new \RuntimeException('Refunded payments cannot be activated.');
+            }
+            $meta = (is_array($payment->meta) ? $payment->meta : []) + $context;
+            if ($meta !== $payment->meta) $payment->update(['meta' => $meta]);
+            if (! $successful) {
                 $payment->update(['status' => 'failed']);
-                DB::commit();
-
-                return [
-                    'message' => 'Payment failed and history updated',
-                    'already_processed' => false,
-                ];
+                return ['message' => 'Payment failed and history updated', 'already_processed' => false];
             }
-
-            $uid = (string) $payment->user_id;
-            $meta = is_array($payment->meta) ? $payment->meta : [];
-            $deviceId = $meta['device_token'] ?? $meta['device_id'] ?? null;
-            $deviceType = $meta['device_type'] ?? $payment->device_type ?? null;
-
             if ($payment->movie_id === null) {
-                $plan = Plan::find($payment->plan_id);
-
-                if (!$plan) {
-                    throw new \RuntimeException('Invalid plan ID');
-                }
-
-                $startAt = now();
-                $subscription = Subscription::activeForUserAndDeviceType($uid, $plan->device_type)
-                    ->lockForUpdate()
-                    ->first();
-                $endAt = $this->subscriptionEndAtFromPaymentHistory(
-                    $payment,
-                    $subscription,
-                    $startAt,
-                    $plan->duration_days
-                );
-
-                if ($subscription) {
-                    $updates = [
-                        'plan_id' => $plan->id,
-                        'end_at' => $endAt,
-                        'is_active' => true,
-                    ];
-
-                    if (Subscription::endAtIsExpired($subscription->end_at)) {
-                        $updates['start_at'] = $startAt;
-                    }
-
-                    $subscription->update($updates);
-                } else {
-                    $subscription = Subscription::create([
-                        'user_id' => $uid,
-                        'plan_id' => $plan->id,
-                        'start_at' => $startAt,
-                        'end_at' => $endAt,
-                        'is_active' => true,
-                    ]);
-                }
-
-                $payment->update([
-                    'subscription_id' => $subscription->id,
-                    'status' => 'success',
-                    'payment_date' => now(),
-                    'expiry_date' => $endAt,
-                ]);
-
-                $renewDevice = $this->resolveRenewDevice($uid, $plan->device_type, $deviceId);
-                $renewDeviceId = $renewDevice?->device_token ?? $deviceId;
-                $renewDeviceType = $renewDevice?->device_type ?? $deviceType ?? $plan->device_type;
-
-                if ($renewDeviceId) {
-                    $fakeRequest = new Request([
-                        'user_id' => $uid,
-                        'device_id' => $renewDeviceId,
-                        'subscription_id' => $subscription->id,
-                        'device_type' => $renewDeviceType,
-                    ]);
-
-                    $this->streamEventController->renew($fakeRequest);
-                }
-
-                DB::commit();
-                if ($freshPayment = $payment->fresh()) {
-                    $this->invoiceService->sendWhatsAppInvoice($freshPayment);
-                }
-
-                return [
-                    'message' => 'Subscription payment processed successfully',
-                    'already_processed' => false,
-                    'subscription_id' => $subscription->id,
-                ];
+                $subscription = $lifecycle->settle($payment);
+                return ['message' => 'Subscription payment processed successfully',
+                    'already_processed' => false, 'subscription_id' => $subscription->id];
             }
+            $payment->update(['status' => 'success', 'payment_date' => now(),
+                'expiry_date' => now()->addDays(7)]);
+            return ['message' => 'PPV payment processed successfully', 'already_processed' => false];
+        }, 3);
 
-            $meta['device_token'] = $meta['device_token'] ?? $deviceId;
-            $meta['device_type'] = $meta['device_type'] ?? strtolower(trim((string) ($deviceType ?? 'mobile')));
-
-            $payment->update([
-                'status' => 'success',
-                'payment_date' => now(),
-                'expiry_date' => Carbon::now()->addDays(7),
-                'meta' => $meta,
-            ]);
-
-            DB::commit();
-            if ($freshPayment = $payment->fresh()) {
-                $this->invoiceService->sendWhatsAppInvoice($freshPayment);
+        // External side effects must not hold entitlement locks or roll back a committed grant.
+        $fresh = $payment->fresh();
+        if ($successful && $fresh?->status === 'success') {
+            if (! ($result['already_processed'] ?? false) && isset($result['subscription_id'])) {
+                $plan = $fresh->plan;
+                $meta = is_array($fresh->meta) ? $fresh->meta : [];
+                $device = $this->resolveRenewDevice((string) $fresh->user_id, $plan->device_type,
+                    $meta['device_token'] ?? $meta['device_id'] ?? null);
+                if ($device) {
+                    $this->streamEventController->renew(new Request([
+                        'user_id' => $fresh->user_id, 'device_id' => $device->device_token,
+                        'subscription_id' => $result['subscription_id'], 'device_type' => $plan->device_type,
+                    ]));
+                }
             }
-
-            return [
-                'message' => 'PPV payment processed successfully',
-                'already_processed' => false,
-            ];
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            throw $e;
+            $this->invoiceService->sendWhatsAppInvoice($fresh);
         }
+        return $result;
     }
 
     private function resolveRenewDevice(string $userId, string $deviceType, ?string $deviceToken = null): ?Devices
@@ -502,27 +338,6 @@ class PaymentController extends Controller
         return (clone $query)
             ->where('is_owner_device', true)
             ->first();
-    }
-
-    private function subscriptionEndAtFromPaymentHistory(
-        PaymentHistory $payment,
-        ?Subscription $subscription,
-        Carbon $startAt,
-        int $durationDays
-    ): Carbon {
-        if ($this->invoiceService->isZoStreamWifiPayment($payment)) {
-            return Subscription::endAtForDuration($startAt, 30);
-        }
-
-        if ($payment->expiry_date) {
-            return Carbon::parse($payment->expiry_date);
-        }
-
-        return Subscription::renewEndAt(
-            $subscription?->end_at,
-            $startAt,
-            $durationDays
-        );
     }
 
     private function updateQrSessionFromRazorpayWebhook(Request $request, string $status, string $orderId): array
@@ -712,7 +527,7 @@ class PaymentController extends Controller
             ->orderByDesc('end_at')
             ->first();
         $expiryDate = Subscription::renewEndAt(
-            $currentSubscription?->end_at,
+            $currentSubscription?->effectiveEndAt(),
             $startAt,
             $plan->duration_days
         );
@@ -796,6 +611,9 @@ class PaymentController extends Controller
             ->first();
 
         if ($existingPayment) {
+            if ((string) $existingPayment->user_id !== (string) $validated['user_id'] || (int) $existingPayment->plan_id !== (int) $validated['plan_id']) {
+                return response()->json(['status' => 'error', 'message' => 'Transaction does not match this account and plan'], 409);
+            }
             $this->invoiceService->sendWhatsAppInvoice($existingPayment);
 
             return response()->json([
@@ -819,11 +637,12 @@ class PaymentController extends Controller
             ], 404);
         }
 
+        $appleTransaction = app(\App\Services\AppleSubscriptionVerifier::class)->verify($validated['transaction_id'], $plan, $validated['product_id'] ?? null, $validated['user_id']);
+
         $subscriptionRequest = new Request([
             'user_id' => $validated['user_id'],
             'plan_id' => $plan->id,
             'amount' => $validated['amount'] ?? $plan->price,
-            'start_at' => now()->toDateString(),
             'currency' => strtoupper($validated['currency'] ?? 'INR'),
             'payment_method' => 'iap',
             'payment_gateway' => 'apple_iap',
@@ -833,6 +652,13 @@ class PaymentController extends Controller
             'target_device_token' => $validated['device_id'] ?? null,
         ]);
 
+        if (($appleTransaction['type'] ?? null) === 'Auto-Renewable Subscription' && isset($appleTransaction['expiresDate'])) {
+            $subscriptionRequest->merge(['end_at' => Carbon::createFromTimestampMs((int) $appleTransaction['expiresDate'])
+                ->setTimezone(config('app.timezone'))->toIso8601String()]);
+            $subscriptionRequest->attributes->set('subscription_provider_expiry', true);
+        }
+
+        $subscriptionRequest->attributes->set('verified_subscription_payment', true);
         $subscriptionResponse = $this->subscriptionController
             ->createSubscriptionWithPayment($subscriptionRequest);
         $subscriptionData = json_decode($subscriptionResponse->getContent(), true);
@@ -872,7 +698,7 @@ class PaymentController extends Controller
             ->first();
 
         if ($existing) {
-            if ((string) $existing->user_id !== (string) $validated['user_id']) {
+            if ((string) $existing->user_id !== (string) $validated['user_id'] || (int) $existing->plan_id !== (int) $validated['plan_id']) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'This Amazon receipt belongs to another ZoStream account.',
@@ -997,6 +823,9 @@ class PaymentController extends Controller
         $renewalDate = isset($receipt['renewalDate']) && is_numeric($receipt['renewalDate'])
             ? Carbon::createFromTimestampMs((int) $receipt['renewalDate'])
             : null;
+        if (!$renewalDate || $renewalDate->lte(now())) {
+            return response()->json(['status' => 'error', 'message' => 'Amazon receipt has no current subscription expiry'], 422);
+        }
         $subscriptionRequest = new Request([
             'user_id' => $validated['user_id'],
             'plan_id' => $plan->id,
@@ -1011,6 +840,8 @@ class PaymentController extends Controller
             'end_at' => $renewalDate?->toIso8601String(),
         ]);
 
+        $subscriptionRequest->attributes->set('subscription_provider_expiry', true);
+        $subscriptionRequest->attributes->set('verified_subscription_payment', true);
         $response = $this->subscriptionController->createSubscriptionWithPayment($subscriptionRequest);
         $payload = json_decode($response->getContent(), true);
 
@@ -1214,11 +1045,18 @@ class PaymentController extends Controller
             ], 200);
         }
 
+        $order = $statusData['data']['order'] ?? [];
+        if ((string) ($order['notes']['user_id'] ?? '') !== $authUserId
+            || (int) ($order['notes']['plan_id'] ?? 0) !== (int) $plan->id
+            || (int) ($order['amount'] ?? 0) !== (int) round((float) $plan->price * 100)
+            || strtoupper((string) ($order['currency'] ?? '')) !== strtoupper($validated['currency'] ?? 'INR')) {
+            return response()->json(['status' => 'error', 'message' => 'Payment order does not match the purchased plan'], 409);
+        }
+
         $subscriptionRequest = new Request([
             'user_id' => $authUserId,
             'plan_id' => $plan->id,
             'amount' => $plan->price,
-            'start_at' => now()->toDateString(),
             'currency' => strtoupper($validated['currency'] ?? 'INR'),
             'payment_method' => 'checkout',
             'payment_gateway' => 'razorpay',
@@ -1228,6 +1066,7 @@ class PaymentController extends Controller
             'target_device_token' => $validated['target_device_token'] ?? null,
         ]);
 
+        $subscriptionRequest->attributes->set('verified_subscription_payment', true);
         $subscriptionResponse = $this->subscriptionController
             ->createSubscriptionWithPayment($subscriptionRequest);
         $subscriptionData = json_decode($subscriptionResponse->getContent(), true);

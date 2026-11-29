@@ -7,7 +7,6 @@ use Illuminate\Http\Request;
 use App\Models\New\PaymentHistory;
 use App\Models\New\Subscription;
 use Illuminate\Support\Facades\DB;
-use Carbon\Carbon;
 use Exception;
 
 class PaymentHistoryController extends Controller
@@ -17,6 +16,10 @@ class PaymentHistoryController extends Controller
      */
     public function store(Request $request)
     {
+        if ($request->filled('auth_user_id')
+            && ! app(\App\Support\AdminAccess::class)->isAdmin((string) $request->input('auth_user_id'))) {
+            return response()->json(['status' => 'error', 'message' => 'Administrator access is required to record a manual payment'], 403);
+        }
         $request->validate([
             'subscription_id' => 'required|exists:n_subscriptions,id',
             'user_id' => 'required|string',
@@ -27,50 +30,33 @@ class PaymentHistoryController extends Controller
             'payment_type' => 'nullable|in:new,renew,upgrade,downgrade'
         ]);
 
-        DB::beginTransaction();
-
         try {
-
-            $subscription = Subscription::findOrFail($request->subscription_id);
-
-            $expiryDate = null;
-
-            if ($request->status === 'success') {
-
-                $planDuration = $subscription->duration_days;
-
-                // Extend from current expiry if still active
-                $currentExpiry = $subscription->expiry_date;
-
-                if ($currentExpiry && Carbon::parse($currentExpiry)->isFuture()) {
-                    $expiryDate = Carbon::parse($currentExpiry)
-                        ->addDays($planDuration);
+            $payment = DB::transaction(function () use ($request) {
+                $lifecycle = app(\App\Services\SubscriptionLifecycleService::class);
+                $lifecycle->lockAccount((string) $request->user_id);
+                $subscription = Subscription::whereKey($request->subscription_id)->where('user_id', $request->user_id)
+                    ->lockForUpdate()->firstOrFail();
+                $transactionId = $request->transaction_id ?: (string) \Illuminate\Support\Str::uuid();
+                $payment = PaymentHistory::where('payment_gateway', 'manual')->where('transaction_id', $transactionId)
+                    ->lockForUpdate()->first();
+                if ($payment) {
+                    abort_unless((string) $payment->user_id === (string) $request->user_id
+                        && (int) $payment->plan_id === (int) $subscription->plan_id, 409, 'Payment ownership mismatch.');
                 } else {
-                    $expiryDate = Carbon::now()
-                        ->addDays($planDuration);
+                    $payment = PaymentHistory::create([
+                        'subscription_id' => $subscription->id, 'user_id' => $request->user_id,
+                        'plan_id' => $subscription->plan_id, 'device_type' => $subscription->plan->device_type,
+                        'app_payment_type' => 'subscription', 'amount' => $request->amount,
+                        'currency' => 'INR', 'payment_method' => $request->payment_method,
+                        'payment_gateway' => 'manual', 'transaction_id' => $transactionId,
+                        'status' => $request->status === 'success' ? 'pending' : $request->status,
+                        'payment_type' => $request->payment_type ?? 'renew', 'payment_date' => now(),
+                        'meta' => $request->meta ?? null,
+                    ]);
                 }
-
-                // Update subscription expiry
-                $subscription->expiry_date = $expiryDate;
-                $subscription->status = 'active';
-                $subscription->save();
-            }
-
-            $payment = PaymentHistory::create([
-                'subscription_id' => $request->subscription_id,
-                'user_id' => $request->user_id,
-                'amount' => $request->amount,
-                'currency' => 'INR',
-                'payment_method' => $request->payment_method,
-                'transaction_id' => $request->transaction_id,
-                'status' => $request->status,
-                'payment_type' => $request->payment_type ?? 'renew',
-                'payment_date' => now(),
-                'expiry_date' => $expiryDate,
-                'meta' => $request->meta ?? null,
-            ]);
-
-            DB::commit();
+                if ($request->status === 'success') $lifecycle->settle($payment);
+                return $payment->fresh();
+            }, 3);
 
             return response()->json([
                 'status' => 'success',
@@ -80,7 +66,6 @@ class PaymentHistoryController extends Controller
 
         } catch (Exception $e) {
 
-            DB::rollBack();
 
             return response()->json([
                 'status' => 'error',

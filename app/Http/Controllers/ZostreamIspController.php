@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\New\Plan;
-use App\Models\New\Subscription;
 use App\Models\UserModel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -64,18 +63,12 @@ class ZostreamIspController extends Controller
                     ];
                 }
 
-                $subscriptions = $plans->map(function (Plan $plan) use ($user) {
-                    $startAt = now();
-                    $endAt = $startAt->copy()->addDays((int) $plan->duration_days);
-
-                    return Subscription::create([
-                        'user_id' => $user->uid,
-                        'plan_id' => $plan->id,
-                        'start_at' => $startAt,
-                        'end_at' => $endAt,
-                        'is_active' => true,
-                        'renewed_by' => null,
-                    ])->fresh('plan');
+                $subscriptions = $plans->map(function (Plan $plan) use ($user, $phone) {
+                    return app(\App\Services\SubscriptionLifecycleService::class)->grant(
+                        (string) $user->uid, $plan, 'isp_thla_one',
+                        hash('sha256', 'isp_thla_one:'.$phone.':'.$plan->id),
+                        ['kind' => 'complimentary', 'reason' => 'ISP initial Thla 1 benefit']
+                    )->fresh('plan');
                 })->values();
 
                 return [
@@ -89,7 +82,7 @@ class ZostreamIspController extends Controller
                         ],
                     ], 201),
                 ];
-            });
+            }, 3);
 
             return $result['response'];
         } catch (ValidationException $e) {

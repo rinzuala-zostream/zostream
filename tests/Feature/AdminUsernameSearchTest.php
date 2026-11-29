@@ -70,6 +70,7 @@ class AdminUsernameSearchTest extends TestCase
         Schema::create('n_subscriptions', function (Blueprint $table) {
             $table->id(); $table->string('user_id'); $table->unsignedInteger('plan_id'); $table->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         Schema::create('n_devices', function (Blueprint $table) {
             $table->id(); $table->unsignedInteger('subscription_id')->nullable();
         });

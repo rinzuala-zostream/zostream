@@ -57,6 +57,7 @@ class ExternalSubscriptionHistoryTest extends TestCase
             $table->unsignedBigInteger('renewed_by')->nullable();
             $table->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
 
         Schema::create('n_payment_histories', function (Blueprint $table) {
             $table->id();
@@ -184,7 +185,7 @@ class ExternalSubscriptionHistoryTest extends TestCase
         $expiryDates = DB::table('n_payment_histories')->pluck('expiry_date');
         foreach ($expiryDates as $expiryDate) {
             $this->assertSame(
-                Subscription::endAtForDuration(now(), 30)->format('Y-m-d H:i:s'),
+                app(\App\Services\SubscriptionLifecycleService::class)->inclusiveBenefitEnd(now(), 30)->format('Y-m-d H:i:s'),
                 $expiryDate
             );
         }

@@ -48,8 +48,7 @@ class SubscriptionMaintenance extends Command
     {
         $expiredIds = Subscription::query()
             ->where('is_active', true)
-            ->whereNotNull('end_at')
-            ->where('end_at', '<', now()->startOfDay())
+            ->expired()
             ->pluck('id');
 
         if ($expiredIds->isEmpty()) {
@@ -58,9 +57,14 @@ class SubscriptionMaintenance extends Command
             return;
         }
 
-        Subscription::whereIn('id', $expiredIds)->update([
-            'is_active' => false,
-        ]);
+        foreach ($expiredIds as $id) {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($id) {
+                $userId = Subscription::whereKey($id)->value('user_id');
+                if (!$userId) return;
+                app(\App\Services\SubscriptionLifecycleService::class)->lockAccount((string) $userId);
+                Subscription::whereKey($id)->expired()->update(['is_active' => false]);
+            }, 3);
+        }
 
         $this->info("Deactivated {$expiredIds->count()} expired subscriptions.");
     }

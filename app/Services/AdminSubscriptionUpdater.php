@@ -45,12 +45,18 @@ class AdminSubscriptionUpdater
             if ($switching && (! $plan->is_active || ! in_array($type, ['mobile', 'tv', 'browser', 'desktop'], true))) {
                 throw ValidationException::withMessages([$errorField => 'Choose an active plan for a supported device type.']);
             }
-            $start = isset($attributes['start_at']) ? Carbon::parse($attributes['start_at'])->startOfDay() : $subscription->start_at;
-            $end = isset($attributes['end_at']) ? Carbon::parse($attributes['end_at'])->endOfDay() : $subscription->end_at;
+            $lifecycle = app(SubscriptionLifecycleService::class);
+            $previousExpiry = $subscription->effectiveEndAt();
+            $start = isset($attributes['start_at']) ? $lifecycle->manualDate($attributes['start_at']) : $subscription->start_at;
+            $end = isset($attributes['end_at']) ? $lifecycle->manualDate($attributes['end_at'], true) : $subscription->end_at;
+            if (isset($attributes['end_at']) && $previousExpiry && $previousExpiry->gt(now()) && $end->lt($subscription->end_at)) {
+                throw ValidationException::withMessages(['end_at' => 'An existing entitlement cannot be shortened.']);
+            }
             if ($start && $end && $end->lt($start)) {
                 throw ValidationException::withMessages(['end_at' => 'End date cannot be earlier than start date.']);
             }
-            if ($switching && ($attributes['is_active'] ?? $subscription->is_active) && $end && ! Subscription::endAtIsExpired($end)) {
+            $effectiveEnd = isset($attributes['end_at']) || $subscription->expiry_mode === 'instant' ? $end : $previousExpiry;
+            if ($switching && ($attributes['is_active'] ?? $subscription->is_active) && $effectiveEnd?->gt(now())) {
                 $duplicate = Subscription::activeForUserAndDeviceType($userId, $type)
                     ->where('id', '!=', $id)->lockForUpdate()->first();
                 if ($duplicate) {
@@ -61,10 +67,16 @@ class AdminSubscriptionUpdater
             $previous = ['plan_id' => $subscription->plan_id, 'device_type' => $oldPlan?->device_type,
                 'start_at' => $subscription->getRawOriginal('start_at'), 'end_at' => $subscription->getRawOriginal('end_at')];
             if (isset($attributes['start_at'])) $attributes['start_at'] = $start;
-            if (isset($attributes['end_at'])) $attributes['end_at'] = $end;
+            if (isset($attributes['end_at'])) {
+                $attributes['end_at'] = $previousExpiry && $previousExpiry->gt($end) ? $previousExpiry : $end;
+                $attributes['expiry_mode'] = 'instant';
+            }
             $subscription->fill($attributes);
-            $revoke = $switching || ! $subscription->is_active || Subscription::endAtIsExpired($subscription->end_at);
+            $revoke = $switching || ! $subscription->isActive();
             $subscription->save();
+            $lifecycle->record($subscription, hash('sha256', (string) \Illuminate\Support\Str::uuid()),
+                'admin', 'manual_adjustment', null, $subscription->start_at, $previousExpiry, null,
+                'Authorized admin edit by '.($adminUserId ?? 'unknown'));
 
             if ($revoke) {
                 // Existing tokens fail their next heartbeat; retain records for playback history.
@@ -99,6 +111,6 @@ class AdminSubscriptionUpdater
             }
 
             return $subscription->fresh('plan');
-        });
+        }, 3);
     }
 }

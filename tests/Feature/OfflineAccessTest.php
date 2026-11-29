@@ -77,6 +77,7 @@ class OfflineAccessTest extends TestCase
             $table->string('renewed_by')->nullable();
             $table->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         Schema::create('n_devices', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('subscription_id');
@@ -432,7 +433,7 @@ class OfflineAccessTest extends TestCase
             'isPayPerView' => false,
         ]);
         $planExpiry = now()->addDays($remainingDays)->startOfSecond();
-        Subscription::query()->update(['end_at' => $planExpiry]);
+        Subscription::query()->update(['start_at' => now()->subDay(), 'end_at' => $planExpiry]);
 
         $movies = Mockery::mock(MovieController::class);
         $movies->shouldReceive('getLink')->once()->andReturn(response()->json([

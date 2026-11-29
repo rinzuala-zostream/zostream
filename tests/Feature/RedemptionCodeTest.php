@@ -42,6 +42,7 @@ class RedemptionCodeTest extends TestCase
             $t->boolean('is_active');
             $t->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         Schema::create('n_devices', function (Blueprint $t) {
             $t->id();
             $t->string('user_id');
@@ -122,6 +123,7 @@ class RedemptionCodeTest extends TestCase
         DB::table('movie')->insert(['id' => 'film', 'title' => 'Film', 'status' => 'Published', 'isEnable' => true, 'isPayPerView' => true]);
         Plan::create(['id' => 1, 'name' => 'TV', 'device_type' => 'tv', 'duration_days' => 90, 'is_active' => true]);
         foreach (['alice', 'bob', 'admin'] as $uid) {
+            DB::table('user')->insert(['uid' => $uid]);
             SessionTokenModel::create(['user_id' => $uid, 'device_id' => $uid.'-phone', 'access_token' => SessionTokenModel::digest($uid), 'access_expires_at' => now()->addHour()]);
             Devices::create(['user_id' => $uid, 'device_token' => $uid.'-phone', 'device_type' => 'mobile', 'is_owner_device' => true, 'status' => 'active']);
         }
@@ -188,7 +190,7 @@ class RedemptionCodeTest extends TestCase
         $code = $this->code('subscription', ['plan_id' => null]);
         $this->redeem($code)->assertOk()->assertJsonPath('data.action', 'extend')->assertJsonPath('data.plan_id', $plan->id);
         $this->redeem($code)->assertOk()->assertJsonPath('data.already_redeemed', true);
-        $this->assertSame($previous->addDays(30)->toDateTimeString(), $sub->fresh()->end_at->toDateTimeString());
+        $this->assertSame($previous->addDays(30)->endOfDay()->toDateTimeString(), $sub->fresh()->end_at->toDateTimeString());
         $this->assertSame($plan->id, $sub->fresh()->plan_id);
     }
 
@@ -303,7 +305,7 @@ class RedemptionCodeTest extends TestCase
         $code = $this->code('subscription');
         $this->redeem($code)->assertOk()->assertJsonPath('data.action', 'extend');
         $this->redeem($code)->assertOk();
-        $this->assertSame($previous->addDays(30)->toDateTimeString(), $subscription->fresh()->end_at->toDateTimeString());
+        $this->assertSame($previous->addDays(30)->endOfDay()->toDateTimeString(), $subscription->fresh()->end_at->toDateTimeString());
         $this->assertSame(1, Subscription::count());
         $this->assertSame($subscription->id, Devices::find(10)->subscription_id);
         $this->assertNull(Devices::find(11)->subscription_id);

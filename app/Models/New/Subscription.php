@@ -21,9 +21,12 @@ class Subscription extends Model
         'end_at',
         'is_active',
         'renewed_by',
+        'expiry_mode',
         'whatsapp_reminder_sent_for',
         'whatsapp_reminder_days_left',
     ];
+
+    protected $hidden = ['expiry_mode'];
 
     protected $casts = [
         'start_at' => 'datetime:F j, Y',
@@ -75,79 +78,65 @@ class Subscription extends Model
 
     public function scopeCurrentlyActive(Builder $query): Builder
     {
-        return $query->where('is_active', true)
-            ->whereNotNull('end_at')
-            ->where('end_at', '>=', Carbon::now()->startOfDay());
+        $at = Carbon::now();
+        return $query->where('is_active', true)->where('start_at', '<=', $at)
+            ->where(fn ($q) => $q->where(fn ($q) => $q->where('expiry_mode', 'instant')->where('end_at', '>', $at))
+                ->orWhere(fn ($q) => $q->whereNull('expiry_mode')->where('end_at', '>=', $at->copy()->startOfDay())));
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | Helpers (Very Important for Zo Stream)
-    |--------------------------------------------------------------------------
-    */
+    public function scopeExpired(Builder $query): Builder
+    {
+        $at = Carbon::now();
+        return $query->where(fn ($q) => $q->whereNull('end_at')
+            ->orWhere(fn ($q) => $q->where('expiry_mode', 'instant')->where('end_at', '<=', $at))
+            ->orWhere(fn ($q) => $q->whereNull('expiry_mode')->where('end_at', '<', $at->copy()->startOfDay())));
+    }
+
+    public function effectiveEndAt(): ?Carbon
+    {
+        if (! $this->end_at) return null;
+        // Historical records were accessible until the next local midnight. Preserve that promise.
+        return $this->expiry_mode === 'instant' ? $this->end_at->copy()
+            : $this->end_at->copy()->startOfDay()->addDay();
+    }
 
     public function isActive(): bool
     {
-        return $this->is_active &&
-               $this->end_at &&
-               ! self::endAtIsExpired($this->end_at);
+        $at = Carbon::now();
+        return $this->is_active && $this->start_at && $this->start_at->lte($at)
+            && $this->effectiveEndAt()?->gt($at);
     }
 
     public static function endAtIsExpired($endAt): bool
     {
-        if (! $endAt) {
-            return true;
-        }
-
-        return Carbon::parse($endAt)->endOfDay()->isPast();
+        return ! $endAt || Carbon::parse($endAt)->lte(Carbon::now());
     }
 
     public static function endAtForDuration(Carbon $startAt, int $durationDays): Carbon
     {
-        $days = max($durationDays, 1);
-
-        return $startAt->copy()
-            ->startOfDay()
-            ->addDays($days - 1)
-            ->endOfDay();
+        if ($durationDays <= 0) throw new \InvalidArgumentException('Subscription duration must be positive.');
+        return $startAt->copy()->addDays($durationDays);
     }
 
     public static function renewEndAt(?Carbon $currentEndAt, Carbon $startAt, int $durationDays): Carbon
     {
-        $days = max($durationDays, 1);
-
-        if ($currentEndAt && ! self::endAtIsExpired($currentEndAt)) {
-            return $currentEndAt->copy()
-                ->addDays($days)
-                ->endOfDay();
-        }
-
-        return self::endAtForDuration($startAt, $days);
+        return self::endAtForDuration($currentEndAt && $currentEndAt->gt($startAt) ? $currentEndAt : $startAt, $durationDays);
     }
 
     public function extend(): void
     {
-        if (! $this->plan) {
-            return;
-        }
-
-        $newExpiry = self::renewEndAt(
-            $this->end_at,
-            Carbon::now(),
-            $this->plan->duration_days
+        if (! $this->plan) return;
+        $updated = app(\App\Services\SubscriptionLifecycleService::class)->grant(
+            (string) $this->user_id, $this->plan, 'model_extend', hash('sha256', (string) \Illuminate\Support\Str::uuid())
         );
-
-        $this->update([
-            'start_at' => $this->start_at ?? now(),
-            'end_at' => $newExpiry,
-            'is_active' => true,
-        ]);
+        $this->setRawAttributes($updated->getAttributes(), true);
     }
 
     public function deactivate(): void
     {
-        $this->update([
-            'is_active' => false,
-        ]);
+        \Illuminate\Support\Facades\DB::transaction(function () {
+            app(\App\Services\SubscriptionLifecycleService::class)->lockAccount((string) $this->user_id);
+            self::whereKey($this->id)->lockForUpdate()->firstOrFail()->update(['is_active' => false]);
+        }, 3);
     }
 }

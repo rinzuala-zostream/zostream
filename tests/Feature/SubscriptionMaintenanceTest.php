@@ -40,6 +40,7 @@ class SubscriptionMaintenanceTest extends TestCase
             $table->unsignedTinyInteger('whatsapp_reminder_days_left')->nullable();
             $table->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         Schema::create('user', function (Blueprint $table): void {
             $table->id('num');
             $table->string('uid')->unique();

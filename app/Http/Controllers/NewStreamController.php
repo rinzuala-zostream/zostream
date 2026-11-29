@@ -139,7 +139,7 @@ class NewStreamController extends Controller
                 ], 403);
             }
 
-            if (Subscription::endAtIsExpired($subscription->end_at) || !$subscription->is_active) {
+            if (! $subscription->isActive() || !$subscription->is_active) {
                 return response()->json([
                     'status' => 'error',
                     'title' => 'Subscription Expired',
@@ -349,7 +349,7 @@ class NewStreamController extends Controller
                     || !hash_equals((string) $subscription->user_id, (string) $userId)
                     || !$subscription->is_active
                     || !$subscription->end_at
-                    || Subscription::endAtIsExpired($subscription->end_at)
+                    || ! $subscription->isActive()
                 ) {
                     DB::rollBack();
 
@@ -909,7 +909,7 @@ class NewStreamController extends Controller
                 ->where('is_active', true)
                 ->first();
 
-            if (!$subscription || Subscription::endAtIsExpired($subscription->end_at)) {
+            if (!$subscription || ! $subscription->isActive()) {
                 $stream->update([
                     'status' => 'stopped',
                     'last_ping' => now(),

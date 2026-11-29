@@ -73,6 +73,7 @@ class SmartEngagementTest extends TestCase
             $table->dateTime('start_at');
             $table->dateTime('end_at');
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         Schema::create('n_devices', function (Blueprint $table) {
             $table->id();
             $table->string('user_id');
@@ -307,7 +308,8 @@ class SmartEngagementTest extends TestCase
         $names = array_column(Schema::getIndexes('n_devices'), 'name');
         $this->assertContains('existing_user_lookup', $names);
         $this->assertNotContains('engagement_device_user_idx', $names);
-        $this->assertContains('engagement_subscription_user_idx', array_column(Schema::getIndexes('n_subscriptions'), 'name'));
+        $this->assertContains('subscription_account_expiry_idx', array_column(Schema::getIndexes('n_subscriptions'), 'name'));
+        $this->assertNotContains('engagement_subscription_user_idx', array_column(Schema::getIndexes('n_subscriptions'), 'name'));
         $migration->down();
         $this->assertContains('existing_user_lookup', array_column(Schema::getIndexes('n_devices'), 'name'));
     }

@@ -46,6 +46,7 @@ class ZoStreamComplimentaryAccessTest extends TestCase
             $table->string('renewed_by')->nullable();
             $table->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
 
         DB::table('n_plans')->insert([
             ['id' => 22, 'name' => 'Mobile', 'device_type' => 'mobile', 'duration_days' => 30, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()],

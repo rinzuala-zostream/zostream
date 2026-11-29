@@ -142,8 +142,7 @@ class DashboardController extends Controller
 
             $filteredActiveSubscriptionAggregates = DB::table('n_subscriptions as subscriptions')
                 ->join('n_plans as plans', 'plans.id', '=', 'subscriptions.plan_id')
-                ->where('subscriptions.is_active', true)
-                ->where('subscriptions.end_at', '>=', now()->startOfDay())
+                ->whereIn('subscriptions.id', Subscription::query()->currentlyActive()->select('id'))
                 ->when($deviceType, function ($query) use ($deviceType) {
                     $query->where('plans.device_type', $deviceType);
                 })

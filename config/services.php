@@ -2,6 +2,15 @@
 
 return [
 
+    'apple_server' => [
+        'issuer_id' => env('APPLE_SERVER_ISSUER_ID'),
+        'key_id' => env('APPLE_SERVER_KEY_ID'),
+        'private_key' => env('APPLE_SERVER_PRIVATE_KEY'),
+        'bundle_id' => env('APPLE_SERVER_BUNDLE_ID'),
+        'environment' => env('APPLE_SERVER_ENVIRONMENT', 'Production'),
+        'products' => json_decode(env('APPLE_SERVER_PLAN_PRODUCTS', '{}'), true) ?: [],
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

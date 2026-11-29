@@ -65,6 +65,7 @@ class V4PlaybackSecurityTest extends TestCase
             $table->string('renewed_by')->nullable();
             $table->timestamps();
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         Schema::create('n_plans', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -1117,7 +1118,7 @@ class V4PlaybackSecurityTest extends TestCase
     public function test_admin_device_selection_rejects_invalid_unavailable_and_duplicate_categories(): void
     {
         extract($this->switchFixture());
-        Subscription::create(['user_id' => 'switch-user', 'plan_id' => $desktop->id, 'end_at' => now()->addDays(5), 'is_active' => true]);
+        Subscription::create(['user_id' => 'switch-user', 'plan_id' => $desktop->id, 'start_at' => now(), 'end_at' => now()->addDays(5), 'is_active' => true]);
         $desktop->update(['is_active' => false]);
         foreach ([['device_type' => 'desktop'], ['device_type' => 'console'],
             ['device_type' => ['mobile', 'tv']], ['device_type' => 'tv', 'plan_id' => $desktop->id]] as $payload) {
@@ -1144,7 +1145,7 @@ class V4PlaybackSecurityTest extends TestCase
     public function test_admin_switch_rejects_an_existing_target_subscription_without_side_effects(): void
     {
         extract($this->switchFixture());
-        Subscription::create(['user_id' => 'switch-user', 'plan_id' => $desktop->id, 'end_at' => now()->addDays(5), 'is_active' => true]);
+        Subscription::create(['user_id' => 'switch-user', 'plan_id' => $desktop->id, 'start_at' => now(), 'end_at' => now()->addDays(5), 'is_active' => true]);
         try {
             $this->updateSubscription($subscription->id, ['plan_id' => $desktop->id]);
             $this->fail('Duplicate active category must be rejected.');

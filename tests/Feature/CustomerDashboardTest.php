@@ -101,6 +101,7 @@ class CustomerDashboardTest extends TestCase
             $t->dateTime('end_at');
             $t->boolean('is_active');
         });
+        (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
         DB::table('n_subscriptions')->insert(['id' => 1, 'user_id' => 'alice', 'plan_id' => 1, 'start_at' => '2026-10-01', 'end_at' => '2026-10-07', 'is_active' => false]);
         Schema::create('n_devices', function (Blueprint $t) {
             $t->id();

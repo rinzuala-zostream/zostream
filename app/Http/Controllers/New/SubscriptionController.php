@@ -520,7 +520,7 @@ class SubscriptionController extends Controller
                 ->orderByDesc('end_at')
                 ->first();
             $endAt = Subscription::renewEndAt(
-                $currentSubscription?->end_at,
+                $currentSubscription?->effectiveEndAt(),
                 $startAt,
                 $plan->duration_days
             );
@@ -592,6 +592,19 @@ class SubscriptionController extends Controller
      */
     public function createSubscriptionWithPayment(Request $request)
     {
+        if ($request->filled('auth_user_id') && ! $request->attributes->get('verified_subscription_payment')
+            && ! app(\App\Support\AdminAccess::class)->isAdmin((string) $request->input('auth_user_id'))) {
+            return $this->respond(['status' => 'error', 'message' => 'Use provider payment verification to activate a purchase'], 403);
+        }
+        try {
+            return DB::transaction(fn () => $this->createSubscriptionWithPaymentAttempt($request), 3);
+        } catch (Exception $e) {
+            return $this->errorResponse('Failed to create subscription with payment history', $e);
+        }
+    }
+
+    private function createSubscriptionWithPaymentAttempt(Request $request)
+    {
         DB::beginTransaction();
 
         try {
@@ -638,6 +651,9 @@ class SubscriptionController extends Controller
                 ], 404);
             }
 
+            $lifecycle = app(\App\Services\SubscriptionLifecycleService::class);
+            $lifecycle->lockAccount($resolvedUserId);
+
             $deviceQuery = Devices::where('user_id', $resolvedUserId)
                 ->where('device_type', $plan->device_type);
 
@@ -647,7 +663,7 @@ class SubscriptionController extends Controller
                 $deviceQuery->where('is_owner_device', 1);
             }
 
-            $device = $deviceQuery->lockForUpdate()->first();
+            $device = $deviceQuery->first();
 
             if (!$device) {
                 DB::rollBack();
@@ -660,81 +676,59 @@ class SubscriptionController extends Controller
 
             $paymentStatus = $validated['status'] ?? 'success';
             $isActive = $paymentStatus === 'success';
-            $manualStartAt = !empty($validated['start_at'])
-                ? Carbon::parse($validated['start_at'])->startOfDay()
-                : null;
-            $manualEndAt = !empty($validated['end_at'])
-                ? Carbon::parse($validated['end_at'])->endOfDay()
-                : null;
-            $startAt = $manualStartAt ?? now();
-
-            if ($manualEndAt && $manualEndAt->lt($startAt)) {
-                DB::rollBack();
-
-                return $this->respond([
-                    'status' => 'error',
-                    'message' => 'End date cannot be earlier than start date'
-                ], 422);
+            $at = now();
+            $startAt = !empty($validated['start_at']) ? $lifecycle->manualDate($validated['start_at']) : $at;
+            $manualEndAt = !empty($validated['end_at']) ? $lifecycle->manualDate($validated['end_at'], true) : null;
+            $provider = $request->attributes->get('subscription_provider_expiry', false);
+            if ($provider && !empty($validated['end_at'])) {
+                $manualEndAt = Carbon::parse($validated['end_at'])->setTimezone(config('app.timezone'));
             }
-
-            $subscription = $isActive
-                ? Subscription::activeForUserAndDeviceType($resolvedUserId, $plan->device_type)
-                    ->lockForUpdate()
-                    ->first()
+            $gateway = strtolower($validated['payment_gateway'] ?? 'manual');
+            $transactionId = trim($validated['transaction_id'] ?? '');
+            // Missing/manual placeholder identities are distinct intentional administrator entries.
+            $identity = $transactionId && $transactionId !== 'manual' ? $transactionId : (string) \Illuminate\Support\Str::uuid();
+            $key = hash('sha256', $gateway.':'.$identity);
+            $payment = $transactionId && $transactionId !== 'manual'
+                ? PaymentHistory::where('payment_gateway', $gateway)->where('transaction_id', $transactionId)
+                    ->lockForUpdate()->first()
                 : null;
-            $endAt = $manualEndAt
-                ?? ($manualStartAt
-                    ? Subscription::endAtForDuration($manualStartAt, $plan->duration_days)
-                    : Subscription::renewEndAt(
-                        $subscription?->end_at,
-                        $startAt,
-                        $plan->duration_days
-                    ));
-
-            if ($subscription) {
-                $updates = [
-                    'plan_id' => $plan->id,
-                    'end_at' => $endAt,
-                    'is_active' => true,
-                    'renewed_by' => null,
-                ];
-
-                if ($manualStartAt || Subscription::endAtIsExpired($subscription->end_at)) {
-                    $updates['start_at'] = $startAt;
-                }
-
-                $subscription->update($updates);
+            if ($payment && ((string) $payment->user_id !== $resolvedUserId || (int) $payment->plan_id !== (int) $plan->id)) {
+                throw new Exception('Transaction does not match this account and plan');
+            }
+            if ($payment?->status === 'refunded') throw new Exception('Refunded payments cannot be activated');
+            if ($payment?->status === 'success') {
+                $subscription = Subscription::findOrFail($payment->subscription_id);
+            } elseif ($isActive) {
+                $options = ['kind' => $provider ? 'provider' : ((!empty($validated['start_at']) || $manualEndAt) ? 'manual' : 'standard')];
+                if (!empty($validated['start_at'])) $options['start'] = $startAt;
+                if ($manualEndAt) $options['end'] = $manualEndAt;
+                if ($payment) $options['payment_id'] = $payment->id;
+                $subscription = $lifecycle->grant($resolvedUserId, $plan, $gateway, $key, $options);
             } else {
-                $subscription = Subscription::create([
-                    'user_id' => $resolvedUserId,
-                    'plan_id' => $plan->id,
-                    'start_at' => $startAt,
-                    'end_at' => $endAt,
-                    'is_active' => $isActive,
-                    'renewed_by' => null,
+                $subscription = $payment?->subscription ?? Subscription::create([
+                    'user_id' => $resolvedUserId, 'plan_id' => $plan->id, 'start_at' => $startAt,
+                    'end_at' => $manualEndAt ?? Subscription::endAtForDuration($startAt, $plan->duration_days),
+                    'is_active' => false, 'expiry_mode' => 'instant',
                 ]);
             }
-
-            $payment = PaymentHistory::create([
-                'subscription_id' => $subscription->id,
-                'user_id' => $resolvedUserId,
-                'plan_id' => $plan->id,
-                'device_type' => $plan->device_type,
-                'app_payment_type' => 'subscription',
-                'amount' => $validated['amount'] ?? $plan->price,
-                'currency' => $validated['currency'] ?? 'INR',
-                'payment_method' => $validated['payment_method'] ?? "manual",
-                'payment_gateway' => $validated['payment_gateway'] ?? "manual",
-                'transaction_id' => $validated['transaction_id'] ?? "manual",
-                'status' => $paymentStatus,
-                'payment_type' => $validated['payment_type'] ?? 'new',
-                'payment_date' => now(),
-                'expiry_date' => $endAt,
-                'meta' => [
-                    'identifier' => 'Manual subscription entry',
-                    'device_token' => $device->device_token,
-                ],
-            ]);
+            if (! $payment) {
+                $payment = PaymentHistory::create([
+                    'subscription_id' => $subscription->id, 'user_id' => $resolvedUserId,
+                    'plan_id' => $plan->id, 'device_type' => $plan->device_type, 'app_payment_type' => 'subscription',
+                    'amount' => $validated['amount'] ?? $plan->price, 'currency' => $validated['currency'] ?? 'INR',
+                    'payment_method' => $validated['payment_method'] ?? 'manual', 'payment_gateway' => $gateway,
+                    'transaction_id' => $transactionId ?: $identity, 'status' => $paymentStatus,
+                    'payment_type' => $validated['payment_type'] ?? 'new', 'payment_date' => $at,
+                    'expiry_date' => $subscription->end_at,
+                    'meta' => ['identifier' => 'Manual subscription entry', 'device_token' => $device->device_token],
+                ]);
+            } elseif ($isActive && $payment->status !== 'success') {
+                $payment->update(['subscription_id' => $subscription->id, 'status' => 'success',
+                    'expiry_date' => $subscription->end_at, 'payment_date' => $at]);
+            }
+            if ($isActive) {
+                DB::table('n_subscription_grants')->where('activation_key', $key)->whereNull('payment_id')->update(['payment_id' => $payment->id]);
+            }
 
             $device->update([
                 'subscription_id' => $subscription->id,
@@ -752,10 +746,6 @@ class SubscriptionController extends Controller
                     'device_type' => $plan->device_type
                 ];
 
-                Log::info('Subscription createSubscriptionWithPayment renew request', [
-                    'payload' => $renewPayload,
-                    'actual_device_id' => $device->id,
-                ]);
 
                 $fakeRequest = new Request($renewPayload);
                 $renewResponse = $this->streamEventController->renew($fakeRequest);
@@ -768,10 +758,6 @@ class SubscriptionController extends Controller
                     ? $renewResponse->getStatusCode()
                     : 500;
 
-                Log::info('Subscription createSubscriptionWithPayment renew response', [
-                    'status_code' => $renewStatusCode,
-                    'response' => $renewData,
-                ]);
 
                 if (
                     $renewStatusCode >= 400
@@ -798,6 +784,7 @@ class SubscriptionController extends Controller
             ], 201);
         } catch (Exception $e) {
             DB::rollBack();
+            if ($e instanceof \Illuminate\Database\QueryException) throw $e;
 
             Log::error('Subscription createSubscriptionWithPayment error', [
                 'payload' => $request->all(),
@@ -964,7 +951,7 @@ class SubscriptionController extends Controller
                 ], 502);
             }
 
-            $wifiExpiryDate = Subscription::endAtForDuration(now(), 30);
+            $wifiExpiryDate = app(\App\Services\SubscriptionLifecycleService::class)->inclusiveBenefitEnd(now(), 30);
             $payments = DB::transaction(function () use (
                 $validated,
                 $resolvedUserId,
@@ -1101,11 +1088,11 @@ class SubscriptionController extends Controller
                 ], 404);
             }
 
-            $subscription->delete();
+            $subscription->deactivate();
 
             return $this->respond([
                 'status' => 'success',
-                'message' => 'Subscription deleted successfully'
+                'message' => 'Subscription deactivated successfully'
             ]);
         } catch (Exception $e) {
             Log::error('Subscription destroy error', ['id' => $id, 'error' => $e->getMessage()]);

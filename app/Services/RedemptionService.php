@@ -78,6 +78,7 @@ class RedemptionService
     public function redeem(string $token, string $userId, ?int $deviceId, ?string $deviceType = null): array
     {
         return DB::transaction(function () use ($token, $userId, $deviceId, $deviceType) {
+            app(SubscriptionLifecycleService::class)->lockAccount($userId);
             $code = RedemptionCode::where('token', $token)->lockForUpdate()->firstOrFail();
             $deviceType = $deviceType ? strtolower($deviceType) : null;
 
@@ -122,6 +123,9 @@ class RedemptionService
         $ids = DB::table('redemption_pending_devices')->orderBy('id')->pluck('id');
         foreach ($ids as $id) {
             DB::transaction(function () use ($id) {
+                $account = DB::table('redemption_pending_devices')->where('id', $id)->value('user_id');
+                if (!$account) return;
+                app(SubscriptionLifecycleService::class)->lockAccount((string) $account);
                 $pending = DB::table('redemption_pending_devices')->where('id', $id)->lockForUpdate()->first();
                 if (! $pending) {
                     return;
@@ -154,18 +158,20 @@ class RedemptionService
                 $plan = $this->planForDeviceType($code, $deviceType);
             }
 
-            if ($subscription) {
-                $action = 'extend';
-                $endAt = $subscription->end_at->copy()->addDays(30)->endOfDay();
-                $subscription->update(['end_at' => $endAt]);
-            } else {
-                $action = 'add_new';
-                $endAt = Subscription::endAtForDuration(now(), $code->plan_id === null ? 30 : $plan->duration_days);
-                $subscription = Subscription::create([
-                    'user_id' => $userId, 'plan_id' => $plan->id,
-                    'start_at' => now(), 'end_at' => $endAt, 'is_active' => true,
-                ]);
+            $extending = $subscription?->isActive() ?? false;
+            $action = $extending ? 'extend' : 'add_new';
+            $options = ['kind' => 'bonus', 'days' => $code->plan_id === null ? 30 : $plan->duration_days,
+                'reason' => 'QR redemption grant'];
+            if ($extending) {
+                // Approved QR policy adds 30 calendar dates and keeps end-of-day bonus access.
+                $options['end'] = $subscription->end_at->copy()->addDays(30)->endOfDay();
+                $options['days'] = 30;
+                $options['inclusive_end'] = true;
             }
+            $subscription = app(SubscriptionLifecycleService::class)->grant($userId, $plan, 'qr_bonus',
+                hash('sha256', 'qr_grant:'.$code->id), $options);
+            $endAt = $subscription->end_at;
+
         } else {
             $this->target($code);
             $endAt = now()->addDays($code->rental_days);
@@ -239,20 +245,23 @@ class RedemptionService
             $subscription = Subscription::whereKey($device->subscription_id)->where('user_id', $userId)
                 ->lockForUpdate()->first();
             $plan = $this->planForDevice($code, $device, $subscription);
-            if ($subscription?->isActive()) {
-                $action = 'extend';
-                $endAt = $subscription->end_at->copy()->addDays(30)->endOfDay();
-                $subscription->update(['end_at' => $endAt]);
-            } else {
-                $action = 'add_new';
-                $endAt = Subscription::endAtForDuration(now(), $code->plan_id === null ? 30 : $plan->duration_days);
-                $subscription = Subscription::create([
-                    'user_id' => $userId, 'plan_id' => $plan->id,
-                    'start_at' => now(), 'end_at' => $endAt, 'is_active' => true,
-                ]);
+            $extending = $subscription?->isActive() ?? false;
+            $action = $extending ? 'extend' : 'add_new';
+            $options = ['kind' => 'bonus', 'days' => $code->plan_id === null ? 30 : $plan->duration_days,
+                'reason' => 'QR redemption grant'];
+            if ($extending) {
+                // Approved QR policy adds 30 calendar dates and keeps end-of-day bonus access.
+                $options['end'] = $subscription->end_at->copy()->addDays(30)->endOfDay();
+                $options['days'] = 30;
+                $options['inclusive_end'] = true;
             }
+            $subscription = app(SubscriptionLifecycleService::class)->grant($userId, $plan, 'qr_bonus',
+                hash('sha256', 'qr_grant:'.$code->id), $options);
+            $endAt = $subscription->end_at;
+
             $device->update(['subscription_id' => $subscription->id, 'status' => 'active']);
         } else {
+            $this->target($code);
             $endAt = now()->addDays($code->rental_days);
         }
 

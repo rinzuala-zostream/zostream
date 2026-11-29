@@ -122,7 +122,7 @@ class OfflineController extends Controller
                 ], 403);
             }
 
-            if (Subscription::endAtIsExpired($subscription->end_at) || ! $subscription->is_active) {
+            if (! $subscription->isActive() || ! $subscription->is_active) {
                 return response()->json([
                     'status' => 'error',
                     'title' => 'Subscription Expired',
