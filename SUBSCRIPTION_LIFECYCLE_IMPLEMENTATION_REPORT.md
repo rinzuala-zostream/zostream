@@ -32,7 +32,7 @@ Legacy access bounds are preserved explicitly: existing rows retain date-inclusi
 | QR grants | Separate writes | Central grant service; approved +30-day EOD bonus policy retained, with code/account locking |
 | Manual payment history | Read/wrote nonexistent subscription fields | Actual plan relationship, end_at/is_active via lifecycle service |
 | Public manual activation | Authenticated clients could assert success | Authenticated manual callers require existing admin access; provider handlers use server-only verified context |
-| Admin edits | Independent date normalization without grant ledger | Explicit timestamp preservation, date-only form compatibility, no shortening existing active bounds, audit event |
+| Admin edits | Independent date normalization without grant ledger | Explicit timestamp preservation, date-only form compatibility, explicit authorized shortening/extension, audit event |
 | Delete subscription route | Physical subscription deletion | Deactivation retains historical records and dates |
 | Maintenance | Potential stale deactivation selection | Account lock and expiry predicate recheck prevents deactivating concurrent renewals |
 
@@ -94,7 +94,7 @@ For activation T, configured duration D and effective previous expiry E:
 - Active standard: keep aggregate start; grant [E,E+D), set end to E+D.
 - A future scheduled row is not active and is not made accessible by a normal purchase. It remains intact while the new paid period starts now. Any resulting scheduled overlap is an audit candidate, not grounds for destructive consolidation.
 - QR bonus: approved fixed +30 calendar days with EOD access, even for a non-30-day plan. Generic fresh grants select a 30-day plan; explicit fresh grants use the plan duration. Existing EOD bonus semantics use the inclusive marker.
-- Manual: explicit timestamp overrides retain precision; date-only forms retain midnight/EOD interpretation. Existing authorized active expiry is a floor. Admin updater rejects explicit shortening.
+- Manual: explicit timestamp overrides retain precision; date-only forms retain midnight/EOD interpretation. Existing authorized active expiry is a floor. Per the subsequent administrator-policy instruction, AdminSubscriptionUpdater allows explicit shortening as well as extension; the standard purchase/benefit floor is unchanged.
 - ISP: customer expiry alignment (and inclusive-date fallback when no valid customer expiry exists) remains an exception; later existing paid expiry and paid plan/quality are retained. Repeated benefits use stable identities. Initial Thla 1 benefit is keyed by normalized phone and plan.
 - WiFi: approved 30-date inclusive complimentary benefit from activation, bounded below by existing entitlement, with independent Mobile/TV order lines; a benefit does not replace a higher paid plan.
 - External receipt: verified provider expiry retains its instant, rather than rounding to EOD. Apple auto-renewable expiresDate and Amazon renewalDate use this policy; missing or expired provider periods are rejected rather than fabricated from a local plan term. Apple non-renewing purchases use configured standard duration. Existing later paid access remains a floor.
@@ -239,3 +239,8 @@ For a suspected previously executed blanket UPDATE:
 - Actual remote payment capture, provider callback timing, provider credential validity and client purchase UX were not exercised with live accounts. The server-side request contracts and response formats were tested without requiring client updates.
 - The additive migration must precede this application's new subscription scopes. Mixed old/new writers are not supported during deployment/rollback.
 - Review this diff and staging validation before deployment. Production deployment is intentionally left unexecuted.
+
+
+## Follow-up: authorized administrator date overrides
+
+The user subsequently authorized administrators to edit subscription dates in either direction. AdminSubscriptionUpdater now applies an explicit end_at exactly as entered (date-only input retains EOD behavior), rather than rejecting or clamping a shorter period. The account/subscription locks, start/end ordering validation, device-category conflict checks and manual_adjustment ledger record remain. Setting expiry in the past revokes current playback; device bindings/history remain. Standard purchases, automated renewals and complimentary/provider grants still preserve existing paid time. No automatic historical rewrite or production repair accompanies this change. Regression coverage verifies shorter future expiry, old/new ledger bounds and past-expiry playback revocation.

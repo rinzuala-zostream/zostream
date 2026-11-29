@@ -49,9 +49,6 @@ class AdminSubscriptionUpdater
             $previousExpiry = $subscription->effectiveEndAt();
             $start = isset($attributes['start_at']) ? $lifecycle->manualDate($attributes['start_at']) : $subscription->start_at;
             $end = isset($attributes['end_at']) ? $lifecycle->manualDate($attributes['end_at'], true) : $subscription->end_at;
-            if (isset($attributes['end_at']) && $previousExpiry && $previousExpiry->gt(now()) && $end->lt($subscription->end_at)) {
-                throw ValidationException::withMessages(['end_at' => 'An existing entitlement cannot be shortened.']);
-            }
             if ($start && $end && $end->lt($start)) {
                 throw ValidationException::withMessages(['end_at' => 'End date cannot be earlier than start date.']);
             }
@@ -68,7 +65,8 @@ class AdminSubscriptionUpdater
                 'start_at' => $subscription->getRawOriginal('start_at'), 'end_at' => $subscription->getRawOriginal('end_at')];
             if (isset($attributes['start_at'])) $attributes['start_at'] = $start;
             if (isset($attributes['end_at'])) {
-                $attributes['end_at'] = $previousExpiry && $previousExpiry->gt($end) ? $previousExpiry : $end;
+                // Explicit administrator date edits may shorten or extend the period.
+                $attributes['end_at'] = $end;
                 $attributes['expiry_mode'] = 'instant';
             }
             $subscription->fill($attributes);

@@ -1200,6 +1200,40 @@ class V4PlaybackSecurityTest extends TestCase
         $this->assertDatabaseCount('n_stream_events', 0);
     }
 
+    public function test_admin_can_shorten_expiry_and_the_override_is_recorded(): void
+    {
+        extract($this->switchFixture());
+        $previous = $subscription->effectiveEndAt()->toDateTimeString();
+        $newEnd = now()->addDay()->setTime(15, 12, 34);
+        $response = $this->updateSubscription($subscription->id, ['end_at' => $newEnd->toDateTimeString()]);
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame($newEnd->toDateTimeString(), $subscription->fresh()->getRawOriginal('end_at'));
+        $this->assertSame('instant', $subscription->fresh()->expiry_mode);
+        $this->assertSame('active', $stream->fresh()->status);
+        $this->assertSame($subscription->id, $owner->fresh()->subscription_id);
+        $grant = DB::table('n_subscription_grants')->where('subscription_id', $subscription->id)->first();
+        $this->assertSame('manual_adjustment', $grant->kind);
+        $this->assertSame('admin', $grant->source);
+        $this->assertSame($previous, $grant->previous_expiry);
+        $this->assertSame($newEnd->toDateTimeString(), $grant->resulting_expiry);
+    }
+
+    public function test_admin_can_set_expiry_in_the_past_and_current_playback_is_revoked(): void
+    {
+        extract($this->switchFixture());
+        $newStart = now()->subDays(10);
+        $newEnd = now()->subDay();
+        $response = $this->updateSubscription($subscription->id, [
+            'start_at' => $newStart->toDateTimeString(), 'end_at' => $newEnd->toDateTimeString(),
+        ]);
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $this->assertSame($newEnd->toDateTimeString(), $subscription->fresh()->getRawOriginal('end_at'));
+        $this->assertSame($newStart->toDateTimeString(), $subscription->fresh()->getRawOriginal('start_at'));
+        $this->assertFalse($subscription->fresh()->isActive());
+        $this->assertSame('stopped', $stream->fresh()->status);
+        $this->assertSame($subscription->id, $owner->fresh()->subscription_id);
+    }
+
     public function test_admin_switch_audit_failure_rolls_back_plan_devices_and_streams(): void
     {
         extract($this->switchFixture());
