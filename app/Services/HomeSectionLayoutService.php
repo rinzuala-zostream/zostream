@@ -21,6 +21,9 @@ class HomeSectionLayoutService
         'your_wishlist' => 'Your Wishlist',
         'next_episode' => 'Next Episode',
         'ppv_seasons' => 'PPV',
+        'bollywood' => 'Bollywood',
+        'hollywood' => 'Hollywood',
+        'asian' => 'Asian',
     ];
 
     public static function keys(): array
@@ -43,6 +46,9 @@ class HomeSectionLayoutService
             ['key' => 'your_wishlist', 'title' => 'Your Wishlist', 'description' => 'The signed-in user’s wishlist.'],
             ['key' => 'next_episode', 'title' => 'Next Episode', 'description' => 'The next published episode for recently watched series.'],
             ['key' => 'ppv_seasons', 'title' => 'PPV', 'description' => 'Pay-per-view movies and seasons, including PPV episode counts.'],
+            ['key' => 'bollywood', 'title' => 'Bollywood', 'description' => 'Published movies marked as Bollywood.'],
+            ['key' => 'hollywood', 'title' => 'Hollywood', 'description' => 'Published movies marked as Hollywood.'],
+            ['key' => 'asian', 'title' => 'Asian', 'description' => 'Published movies marked as Asian.'],
         ];
     }
 

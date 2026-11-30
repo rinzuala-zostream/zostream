@@ -22,6 +22,9 @@ class LiveHomeSectionService
         'your_wishlist',
         'next_episode',
         'ppv_seasons',
+        'bollywood',
+        'hollywood',
+        'asian',
     ];
 
     private const MOVIE_CARD_COLUMNS = [
@@ -132,6 +135,26 @@ class LiveHomeSectionService
                 fn (): array => $this->movies(
                     $this->allowedMovies($mode, $includeAgeRestricted)
                         ->where('isPremium', false)
+                        ->orderByDesc('num')
+                        ->limit($fetchLimit)
+                        ->get(self::MOVIE_CARD_COLUMNS)
+                )
+            );
+        }
+        foreach ([
+            'bollywood' => 'isBollywood',
+            'hollywood' => 'isHollywood',
+            'asian' => 'isKorean',
+        ] as $section => $column) {
+            if (! in_array($section, $requested, true)) {
+                continue;
+            }
+
+            $sections[$section] = $this->rememberLiveSection(
+                sprintf('%s:%d:%s:%d', $section, $fetchLimit, $mode, (int) $includeAgeRestricted),
+                fn (): array => $this->movies(
+                    $this->allowedMovies($mode, $includeAgeRestricted)
+                        ->where($column, true)
                         ->orderByDesc('num')
                         ->limit($fetchLimit)
                         ->get(self::MOVIE_CARD_COLUMNS)
