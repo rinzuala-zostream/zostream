@@ -402,13 +402,13 @@ class ChatService
         return ['cursor_expired' => false, 'next_cursor' => $cursor, 'has_more' => $more, 'events' => $events];
     }
 
-    public function badge(string $room, string $uid, int $snapshot = 0): array
+    public function badge(string $room, string $uid, int $snapshot = 0, ?array $state = null): array
     {
+        $s = $state ?? $this->room($room, $uid);
         $read = (int) ($this->store->get("reads/$uid/$room") ?? 0);
         $unread = array_filter($this->store->query("rooms/$room/messages", 'cursor', $read + 1),
             fn ($r) => $r['sender_id'] !== $uid && ! ($r['deleted'] ?? false));
         uasort($unread, fn ($a, $b) => $a['cursor'] <=> $b['cursor']);
-        $s = $this->room($room, $uid);
 
         return ['room_id' => $room, 'key' => $s['room_type'] === 'global' ? 'global' : ($s['room_type'] === 'invite' ? 'invite:'.$room : $s['room_type'].':'.$s['content_id']),
             'kind' => 'read', 'snapshot_cursor' => (string) $snapshot, 'read_through' => (string) $read,
@@ -417,8 +417,21 @@ class ChatService
             'first_unread_id' => $unread ? (string) reset($unread)['id'] : null];
     }
 
-    public function unread(string $uid): array
+    public function unread(string $uid, string $type = 'global', ?string $content = null): array
     {
+        // A launcher counts only rooms reachable from its tabs. In particular,
+        // title chats and Watch Together rooms never inflate the main launcher.
+        $contentKeys = $content === null ? [] : [$content];
+        if (in_array($type, ['movie', 'episode'], true) && $content !== null) {
+            $query = DB::table($type === 'movie' ? 'movie' : 'episodes');
+            $title = (clone $query)->where('id', $content)->first(['id', 'num']);
+            if (! $title && ctype_digit($content)) {
+                $title = (clone $query)->where('num', $content)->first(['id', 'num']);
+            }
+            if ($title) {
+                $contentKeys = [(string) $title->id, (string) $title->num];
+            }
+        }
         // Capture the account cursor before reading room snapshots. Events that
         // arrive during the reads must still invalidate this summary on attach.
         $events = $this->store->query("user_account_events/$uid", '$key', null, null, 1);
@@ -426,7 +439,13 @@ class ChatService
         $rooms = [];
         foreach (array_keys($this->store->get("user_rooms/$uid") ?? []) as $id) {
             try {
-                $rooms[] = $this->badge((string) $id, $uid, $snapshot);
+                $s = $this->room((string) $id, $uid);
+                $ordinary = $s['room_type'] === 'global' || ($s['room_type'] === 'invite' && empty($s['content_type']));
+                $matchingTitle = in_array($type, ['movie', 'episode'], true) && ($s['content_type'] ?? null) === $type
+                    && in_array((string) ($s['content_id'] ?? ''), $contentKeys, true);
+                if ($ordinary || $matchingTitle) {
+                    $rooms[] = $this->badge((string) $id, $uid, $snapshot, $s);
+                }
             } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
                 if (! in_array($e->getStatusCode(), [403, 404, 410])) {
                     throw $e;

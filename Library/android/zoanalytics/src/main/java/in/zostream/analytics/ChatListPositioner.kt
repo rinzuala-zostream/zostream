@@ -9,6 +9,12 @@ object ChatListPositioner {
     fun position(list: ListView, target: Int, alignTop: Boolean, isCurrent: () -> Boolean, topFraction: Float = 0f, positioned: (Boolean) -> Unit) {
         list.post {
             if (!isCurrent() || target !in 0 until list.count) return@post
+            val attached = list.getChildAt(target - list.firstVisiblePosition)
+            if (!alignTop && attached != null && list.lastVisiblePosition == target &&
+                kotlin.math.abs(attached.bottom - (list.height - list.paddingBottom)) <= 2) {
+                positioned(true)
+                return@post
+            }
             fun measuredRow(position: Int): View = list.adapter.getView(position, null, list).also { row ->
                 row.measure(View.MeasureSpec.makeMeasureSpec((list.width - list.paddingLeft - list.paddingRight).coerceAtLeast(1), View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))

@@ -76,7 +76,11 @@ class ChatController extends Controller
             case 'token':
             case 'lease':
                 return $this->firebase($r, $actor, $action === 'token');
-            case 'unread': return $this->chat->unread($uid);
+            case 'unread':
+                $p = $r->validate(['type' => 'sometimes|in:global,movie,episode',
+                    'content_id' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{1,80}$/D']]);
+
+                return $this->chat->unread($uid, $p['type'] ?? 'global', $p['content_id'] ?? null);
             case 'read': return $this->chat->read($room, $uid, $r->validate(['message_id' => ['required', 'string', 'regex:/^[0-9]{1,19}$/D']])['message_id']);
             case 'react':
                 $p = $r->validate(['emoji' => 'required|in:😂,❤️,🔥,😢,👏,😮', 'active' => 'required|boolean']);

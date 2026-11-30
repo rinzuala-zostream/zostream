@@ -369,7 +369,7 @@ class ChatApiTest extends TestCase
             ->assertOk()->assertJsonPath('data.room_id', 'movie-12')->assertJsonPath('data.content_id', 'Ab9cDe1234');
         $this->getJson('/api/v2/chat/rooms/movie-12/messages')->assertOk()->assertJsonPath('data.messages.0.id', $message);
         $this->asUser('bob')->postJson($join, ['type' => 'movie', 'content_id' => 'Ab9cDe1234'])->assertOk();
-        $this->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.rooms.0.key', 'movie:Ab9cDe1234')
+        $this->getJson('/api/v2/chat/unread?type=movie&content_id=Ab9cDe1234')->assertOk()->assertJsonPath('data.rooms.0.key', 'movie:Ab9cDe1234')
             ->assertJsonPath('data.rooms.0.unread_count', 1);
         $this->send('bob', 'movie-12', ['moment' => ['seconds' => 10, 'content_type' => 'movie', 'content_id' => 'Ab9cDe1234']])->assertCreated();
         $this->send('bob', 'movie-12', ['moment' => ['seconds' => 10, 'content_type' => 'movie', 'content_id' => '12']])->assertCreated();
@@ -387,6 +387,38 @@ class ChatApiTest extends TestCase
         $this->asUser('bob')->postJson('/api/v2/chat/rooms/join', ['type' => 'episode', 'content_id' => '7'])
             ->assertOk()->assertJsonPath('data.room_id', 'episode-7');
         $this->send('bob', 'episode-7', ['moment' => ['seconds' => 10, 'content_type' => 'episode', 'content_id' => $id]])->assertCreated();
+    }
+
+    public function test_main_badge_excludes_title_chats_and_player_badges_include_only_the_current_title(): void
+    {
+        $private = $this->privateRoom();
+        DB::table('movie')->insert([
+            ['num' => 1, 'id' => 'film-one', 'title' => 'One', 'isEnable' => true],
+            ['num' => 2, 'id' => 'film-two', 'title' => 'Two', 'isEnable' => true],
+        ]);
+        DB::table('episodes')->insert(['num' => 1, 'id' => 'episode-one', 'title' => 'Episode One']);
+        foreach (['alice', 'bob'] as $uid) {
+            $this->join($uid);
+            foreach ([['movie', 'film-one'], ['movie', 'film-two'], ['episode', 'episode-one']] as [$type, $content]) {
+                $this->asUser($uid)->postJson('/api/v2/chat/rooms/join', ['type' => $type, 'content_id' => $content])->assertOk();
+            }
+        }
+        // A watch room belongs to the matching player, unlike ordinary private chat.
+        $this->store->update(['rooms/901/state' => ['active' => true, 'can_send' => true, 'room_type' => 'invite',
+            'content_type' => 'movie', 'content_id' => 'film-one', 'room_name' => 'Watch One'],
+            'rooms/901/members' => $this->store->get("rooms/$private/members"), 'user_rooms/bob/901' => true]);
+        foreach (['global', $private, 'movie-1', 'movie-2', 'episode-1', '901'] as $room) {
+            $this->send('alice', $room)->assertCreated();
+        }
+        $main = $this->asUser('bob')->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.total_unread', 2);
+        $this->assertEqualsCanonicalizing(['global', 'invite:'.$private], array_column($main->json('data.rooms'), 'key'));
+        foreach (['film-one', '1'] as $id) {
+            $player = $this->getJson('/api/v2/chat/unread?type=movie&content_id='.$id)->assertOk()->assertJsonPath('data.total_unread', 4);
+            $this->assertEqualsCanonicalizing(['global', 'invite:'.$private, 'movie:film-one', 'invite:901'], array_column($player->json('data.rooms'), 'key'));
+        }
+        $episode = $this->getJson('/api/v2/chat/unread?type=episode&content_id=episode-one')->assertOk()->assertJsonPath('data.total_unread', 3);
+        $this->assertEqualsCanonicalizing(['global', 'invite:'.$private, 'episode:episode-one'], array_column($episode->json('data.rooms'), 'key'));
+        $this->assertNull($this->store->get('reads/bob/movie-1'), 'Filtering badges never acknowledges movie chat reads.');
     }
 
     public function test_content_chat_rejects_invalid_missing_and_unavailable_titles(): void
