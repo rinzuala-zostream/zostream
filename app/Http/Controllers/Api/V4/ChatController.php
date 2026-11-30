@@ -193,12 +193,13 @@ class ChatController extends Controller
     {
         $uid = $actor['uid'];
         $this->chat->room($room, $uid);
-        $p = $r->validate(['visible' => 'sometimes|boolean', 'visibility_id' => 'nullable|string|max:80', 'visibility_sequence' => 'nullable|integer|min:0']);
+        $p = $r->validate(['visible' => 'sometimes|boolean', 'chat_visible' => 'sometimes|boolean', 'visibility_id' => 'nullable|string|max:80', 'visibility_sequence' => 'nullable|integer|min:0']);
         $key = hash('sha256', (string) $r->attributes->get('auth_session_token_id').':'.($p['visibility_id'] ?? 'default'));
         $path = "room_presence/$room/$uid/$key";
         $old = $this->chat->store->get($path);
         if (($p['visibility_sequence'] ?? 0) >= ($old['sequence'] ?? 0)) {
-            $this->chat->store->update([$path => ['expires_at' => ($p['visible'] ?? true) ? now()->addSeconds(90)->valueOf() : 0, 'sequence' => $p['visibility_sequence'] ?? 0]]);
+            $this->chat->store->update([$path => ['expires_at' => ($p['visible'] ?? true) ? now()->addSeconds(90)->valueOf() : 0,
+                'chat_visible' => ($p['visible'] ?? true) && ($p['chat_visible'] ?? false), 'sequence' => $p['visibility_sequence'] ?? 0]]);
         }
         $count = 0;
         foreach ($this->chat->store->get("room_presence/$room") ?? [] as $sessions) {

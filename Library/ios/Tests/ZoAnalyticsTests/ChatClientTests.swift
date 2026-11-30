@@ -42,6 +42,44 @@ private final class FirebaseFixture: ChatFirebaseSource {
 
 final class ChatClientTests: XCTestCase {
     @MainActor
+    func testOnlyExplicitTranscriptVisibilitySuppressesPushAndHidingClearsIt() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChatURLProtocol.self]
+        let shown = expectation(description: "Visible transcript heartbeat")
+        let hidden = expectation(description: "Hidden transcript heartbeat")
+        ChatURLProtocol.handle = { request in
+            if request.url!.path.hasSuffix("/heartbeat") {
+                var data = request.httpBody ?? Data()
+                if data.isEmpty, let stream = request.httpBodyStream {
+                    stream.open(); defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while true {
+                        let count = stream.read(&buffer, maxLength: buffer.count)
+                        if count <= 0 { break }
+                        data.append(contentsOf: buffer.prefix(count))
+                    }
+                }
+                let body = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+                let visible = body["visible"] as! Bool
+                XCTAssertEqual(body["chat_visible"] as? Bool, visible)
+                if visible { shown.fulfill() } else { hidden.fulfill() }
+                return (200, #"{"success":true,"data":{"online_count":1}}"#)
+            }
+            return (200, #"{"success":true,"data":{"room_id":"17","room_type":"global","channel":"","websocket_url":"","user_id":"uid"}}"#)
+        }
+        defer { ChatURLProtocol.handle = nil }
+        let client = ZoChatClient(baseURL: URL(string: "https://example.test")!, version: "test",
+            credentials: { AnalyticsCredentials(accessToken: "token", deviceToken: "device", ownerKey: "owner") }, session: URLSession(configuration: config))
+        XCTAssertFalse(client.suppressPushWhenVisible, "Playback and overlay clients must not mute chat notifications")
+        client.suppressPushWhenVisible = true
+        client.setRoomVisible(true)
+        _ = try await client.join(type: "global", contentId: nil)
+        await fulfillment(of: [shown], timeout: 3)
+        client.close()
+        await fulfillment(of: [hidden], timeout: 3)
+    }
+
+    @MainActor
     func testCanonicalFirebaseReceiptCompletesSendWhileHTTPIsStalled() async throws {
         let fixture = FirebaseFixture()
         let config = URLSessionConfiguration.ephemeral

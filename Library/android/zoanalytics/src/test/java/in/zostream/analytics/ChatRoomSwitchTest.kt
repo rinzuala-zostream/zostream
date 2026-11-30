@@ -111,6 +111,8 @@ class ChatRoomSwitchTest {
             onChanged = { _, _ -> }, onConnection = {}, http = http)
         fun snapshot() = synchronized(reports) { reports.toList() }
         try {
+            assertFalse(client.suppressPushWhenVisible)
+            client.suppressPushWhenVisible = true
             client.setRoomVisible(true)
             var joined = false
             client.join("global", null) { _, error -> assertNull(error); joined = true }
@@ -126,6 +128,8 @@ class ChatRoomSwitchTest {
                 assertEquals(2, states.size)
                 assertTrue(states[0].getBoolean("visible"))
                 assertFalse(states[1].getBoolean("visible"))
+                assertTrue(states[0].getBoolean("chat_visible"))
+                assertFalse(states[1].getBoolean("chat_visible"))
                 assertTrue(states[1].getLong("visibility_sequence") > states[0].getLong("visibility_sequence"))
             }
         } finally { client.close() }

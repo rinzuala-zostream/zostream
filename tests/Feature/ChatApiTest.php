@@ -283,6 +283,79 @@ class ChatApiTest extends TestCase
         $this->assertSame('sent', $this->store->get("push_outbox/$id/status"));
     }
 
+    public function test_push_delivery_suppresses_only_a_live_visible_transcript_in_the_same_room(): void
+    {
+        $room = $this->privateRoom();
+        $push = $this->mock(FCMNotificationController::class);
+        $push->shouldReceive('sendToToken')->times(4)->andReturn(['success' => true]);
+        foreach ([
+            ['same' => true, 'chat_visible' => true, 'live' => true, 'status' => 'cancelled'],
+            ['same' => true, 'chat_visible' => false, 'live' => true, 'status' => 'sent'],
+            ['same' => true, 'chat_visible' => true, 'live' => false, 'status' => 'sent'],
+            ['same' => false, 'chat_visible' => true, 'live' => true, 'status' => 'sent'],
+            ['same' => true, 'chat_visible' => false, 'live' => false, 'status' => 'sent'],
+        ] as $case) {
+            $this->store->update(['push_outbox' => null, 'room_presence' => null]);
+            $presenceRoom = $case['same'] ? $room : 'global';
+            $this->store->update(["room_presence/$presenceRoom/bob/session" => [
+                'chat_visible' => $case['chat_visible'], 'expires_at' => now()->addSeconds($case['live'] ? 90 : -1)->valueOf(),
+            ]]);
+            $this->send('alice', $room)->assertCreated();
+            $id = (string) array_key_first($this->store->get('push_outbox'));
+            (new DeliverChatPush($id))->handle(app(ChatService::class), $push);
+            $this->assertSame($case['status'], $this->store->get("push_outbox/$id/status"));
+        }
+    }
+
+    public function test_hidden_heartbeat_cannot_be_overwritten_by_a_late_visible_heartbeat(): void
+    {
+        $room = $this->privateRoom();
+        $path = "/api/v2/chat/rooms/$room/heartbeat";
+        $this->asUser('bob')->postJson($path, ['visible' => true, 'chat_visible' => true, 'visibility_id' => 'tab', 'visibility_sequence' => 10])->assertOk();
+        $this->postJson($path, ['visible' => false, 'chat_visible' => true, 'visibility_id' => 'tab', 'visibility_sequence' => 20])->assertOk();
+        $this->postJson($path, ['visible' => true, 'chat_visible' => true, 'visibility_id' => 'tab', 'visibility_sequence' => 15])->assertOk();
+        $presence = array_values($this->store->get("room_presence/$room/bob"))[0];
+        $this->assertFalse($presence['chat_visible']);
+        $this->assertSame(0, $presence['expires_at']);
+        $this->send('alice', $room)->assertCreated();
+        $id = (string) array_key_first($this->store->get('push_outbox'));
+        $push = $this->mock(FCMNotificationController::class);
+        $push->shouldReceive('sendToToken')->once()->andReturn(['success' => true]);
+        (new DeliverChatPush($id))->handle(app(ChatService::class), $push);
+        $this->assertSame('sent', $this->store->get("push_outbox/$id/status"));
+    }
+
+    public function test_push_delivery_skips_messages_read_or_deleted_while_queued(): void
+    {
+        $room = $this->privateRoom();
+        $push = $this->mock(FCMNotificationController::class);
+        $push->shouldNotReceive('sendToToken');
+        foreach (['read', 'deleted'] as $reason) {
+            $this->store->update(['push_outbox' => null]);
+            $message = $this->send('alice', $room)->assertCreated()->json('data.id');
+            if ($reason === 'read') {
+                $this->asUser('bob')->postJson("/api/v2/chat/rooms/$room/read", ['message_id' => $message])->assertOk();
+            } else {
+                $this->store->update(["rooms/$room/messages/$message/deleted" => true]);
+            }
+            $id = (string) array_key_first($this->store->get('push_outbox'));
+            (new DeliverChatPush($id))->handle(app(ChatService::class), $push);
+            $this->assertSame('cancelled', $this->store->get("push_outbox/$id/status"));
+        }
+    }
+
+    public function test_visible_room_does_not_suppress_pending_invitations(): void
+    {
+        $this->asUser('alice')->postJson('/api/v2/chat/invite-rooms', ['type' => 'global', 'room_name' => 'Friends', 'invitee_ids' => ['bob']])->assertOk();
+        $id = (string) array_key_first($this->store->get('push_outbox'));
+        $item = $this->store->get("push_outbox/$id");
+        $this->store->update(["room_presence/{$item['room_id']}/bob/session" => ['chat_visible' => true, 'expires_at' => now()->addMinute()->valueOf()]]);
+        $push = $this->mock(FCMNotificationController::class);
+        $push->shouldReceive('sendToToken')->once()->andReturn(['success' => true]);
+        (new DeliverChatPush($id))->handle(app(ChatService::class), $push);
+        $this->assertSame('sent', $this->store->get("push_outbox/$id/status"));
+    }
+
     public function test_movie_chat_accepts_public_ids_and_preserves_numeric_room_history(): void
     {
         DB::table('movie')->insert(['num' => 12, 'id' => 'Ab9cDe1234', 'title' => 'Movie', 'isEnable' => true]);

@@ -313,13 +313,16 @@ public final class ZoChatClient {
     }
 
     private var roomVisible: Bool?
+    /// Enable only for the chat transcript, never playback overlays or controls.
+    public var suppressPushWhenVisible = false
     private var visibilitySequence: Int64 = 0
     private let visibilityID = UUID().uuidString
     private var visibilityFallbackSequence: Int64?
     private var visibilityFallbackTask: Task<Void, Never>?
     private func visibilityBody(_ visible: Bool) -> [String: Any] {
         visibilitySequence = max(visibilitySequence + 1, Int64(Date().timeIntervalSince1970 * 1000))
-        return ["visible": visible, "visibility_sequence": visibilitySequence, "visibility_id": visibilityID]
+        return ["visible": visible, "chat_visible": visible && suppressPushWhenVisible,
+                "visibility_sequence": visibilitySequence, "visibility_id": visibilityID]
     }
 
     private func cancelVisibilityFallback() {
@@ -373,7 +376,10 @@ public final class ZoChatClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: request).resume()
+        // Preserve the configured transport while letting the final hidden
+        // heartbeat finish independently of cancellation of the room client.
+        let terminal = URLSession(configuration: session.configuration)
+        terminal.dataTask(with: request) { _, _, _ in terminal.finishTasksAndInvalidate() }.resume()
     }
 
     /// A final idle/close signal must survive cancellation of the room transport.

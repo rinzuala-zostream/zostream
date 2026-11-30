@@ -45,6 +45,24 @@ class DeliverChatPush implements ShouldQueue
             if ($item['kind'] === 'invite' && ($chat->store->get('invites/'.$item['data']['invite_id'].'/status') ?? '') !== 'pending') {
                 $cancel = true;
             }
+            if (! $cancel && $item['kind'] !== 'invite') {
+                // Playback overlays/control sockets are also present in rooms;
+                // only an explicitly visible chat transcript suppresses pushes.
+                foreach ($chat->store->get("room_presence/{$item['room_id']}/$uid") ?? [] as $presence) {
+                    if (($presence['chat_visible'] ?? false) && ($presence['expires_at'] ?? 0) > now()->valueOf()) {
+                        $cancel = true;
+                        break;
+                    }
+                }
+                $messageId = $item['data']['message_id'] ?? null;
+                if (! $cancel && $messageId !== null) {
+                    $message = $chat->store->get("rooms/{$item['room_id']}/messages/$messageId");
+                    $cancel = ! $message || ($message['deleted'] ?? false);
+                    if (! $cancel && in_array($item['kind'], ['message', 'reply'], true)) {
+                        $cancel = (int) ($chat->store->get("reads/$uid/{$item['room_id']}") ?? 0) >= (int) $messageId;
+                    }
+                }
+            }
             $token = DB::table('user')->where('uid', $uid)->value('token');
             if ($cancel || ! $token) {
                 $chat->store->update([$path.'/status' => 'cancelled']);

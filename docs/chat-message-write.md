@@ -46,6 +46,9 @@ Reactions use desired active/inactive state. Pins require existing ZoStream admi
 - Global/movie/episode messages do not notify the room; replies notify the original author and reactions notify the message author.
 - Self-actions never notify the actor. A private reply produces only one notification per recipient.
 - Invitations notify their intended recipient.
+- Messages, replies and reactions do not push while the recipient has that exact chat tab visible. Playback overlays and Watch Together control connections do not mute notifications. Other tabs and background delivery retain the normal push policy.
+
+Transcript clients explicitly include `chat_visible` in the existing sequenced room heartbeat. The delivery worker checks this expiring presence immediately before sending; the native Android/iOS foreground handlers also suppress an already in-flight push if its room is currently displayed. Hiding, switching rooms and backgrounding clear visibility. Queued message/reply pushes are cancelled if already read, and message-based pushes are cancelled if their target was deleted. Chat FCM/APNs payloads expire after at most one hour offline.
 
 Outbox rows are included in the originating RTDB update. Delivery is attempted after the HTTP response; the scheduler recovers pending rows. The delivery job rechecks membership, room expiry and invitation status. It claims an entry before FCM I/O and does not automatically replay an ambiguous sending/failed entry, avoiding duplicate pushes. FCM currently uses the account's existing `user.token` field. Android chat keys use the app's existing message/invitation notification channels and are never treated as movie IDs.
 

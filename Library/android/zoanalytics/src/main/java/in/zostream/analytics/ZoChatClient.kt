@@ -236,13 +236,16 @@ class ZoChatClient(
     }
 
     private var roomVisible: Boolean? = null
+    /** Enable only for the chat transcript, never playback overlays or controls. */
+    var suppressPushWhenVisible = false
     private var visibilitySequence = 0L
     private val visibilityId = java.util.UUID.randomUUID().toString()
     private var visibilityFallbackSequence: Long? = null
     private var visibilityFallback: Runnable? = null
     private fun visibilityBody(visible: Boolean): JSONObject {
         visibilitySequence = maxOf(visibilitySequence + 1, System.currentTimeMillis())
-        return JSONObject().put("visible", visible).put("visibility_sequence", visibilitySequence).put("visibility_id", visibilityId)
+        return JSONObject().put("visible", visible).put("chat_visible", visible && suppressPushWhenVisible)
+            .put("visibility_sequence", visibilitySequence).put("visibility_id", visibilityId)
     }
     private fun cancelVisibilityFallback() {
         visibilityFallback?.let { main.removeCallbacks(it) }

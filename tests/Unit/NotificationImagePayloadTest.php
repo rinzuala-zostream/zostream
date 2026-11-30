@@ -60,6 +60,9 @@ class NotificationImagePayloadTest extends TestCase
             $message = $this->message('device', null, null, $key, ['room_id' => '123']);
             $this->assertSame($channel, $message['android']['notification']['channel_id']);
             $this->assertArrayNotHasKey('movie_id', $message['data']);
+            $this->assertSame('3600s', $message['android']['ttl']);
+            $this->assertSame('3600', $message['webpush']['headers']['TTL']);
+            $this->assertGreaterThanOrEqual(time() + 3599, (int) $message['apns']['headers']['apns-expiration']);
         }
     }
 }

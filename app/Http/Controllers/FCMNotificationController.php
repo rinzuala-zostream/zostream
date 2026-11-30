@@ -188,6 +188,16 @@ class FCMNotificationController extends Controller
             $message = $message->withData($messageData);
         }
 
+        if (in_array($routingKey, ['chat_message', 'chat_activity', 'chat_invite'], true)) {
+            // Match the outbox's lifetime rather than delivering days-old chat
+            // alerts when an offline device eventually reconnects.
+            $payload = $message->jsonSerialize();
+            $payload['android']['ttl'] = '3600s';
+            $payload['apns']['headers']['apns-expiration'] = (string) (time() + 3600);
+            $payload['webpush']['headers']['TTL'] = '3600';
+            $message = CloudMessage::fromArray($payload);
+        }
+
         if (($messageData['type'] ?? null) === 'smart_engagement') {
             // Do not keep an offline phone's reminder queued past tonight's quiet hours.
             $local = now('Asia/Kolkata');
