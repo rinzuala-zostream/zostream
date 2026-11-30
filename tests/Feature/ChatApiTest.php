@@ -99,6 +99,13 @@ class ChatApiTest extends TestCase
             $t->boolean('isAgeRestricted')->default(false);
             $t->string('status')->default('Published');
         });
+        Schema::create('episodes', function (Blueprint $t) {
+            $t->id('num');
+            $t->string('id');
+            $t->string('title');
+            $t->boolean('is_active')->default(true);
+            $t->string('status')->default('Published');
+        });
         foreach (['alice', 'bob', 'eve'] as $i => $uid) {
             DB::table('user')->insert(['uid' => $uid, 'name' => ucfirst($uid), 'auth_phone' => '987654321'.$i, 'token' => 'fcm-'.$uid]);
             DB::table('session_tokens')->insert(['user_id' => $uid, 'device_id' => 'device-'.$uid, 'access_token' => SessionTokenModel::digest('token-'.$uid), 'access_expires_at' => now()->addHour()]);
@@ -274,6 +281,56 @@ class ChatApiTest extends TestCase
         $job->handle(app(ChatService::class), $mock);
         $job->handle(app(ChatService::class), $mock);
         $this->assertSame('sent', $this->store->get("push_outbox/$id/status"));
+    }
+
+    public function test_movie_chat_accepts_public_ids_and_preserves_numeric_room_history(): void
+    {
+        DB::table('movie')->insert(['num' => 12, 'id' => 'Ab9cDe1234', 'title' => 'Movie', 'isEnable' => true]);
+        $join = '/api/v2/chat/rooms/join';
+        $this->asUser('alice')->postJson($join, ['type' => 'movie', 'content_id' => '12'])
+            ->assertOk()->assertJsonPath('data.room_id', 'movie-12')->assertJsonPath('data.content_id', 'Ab9cDe1234');
+        // Existing rooms stored the numeric catalog key before this fix.
+        $this->store->update(['rooms/movie-12/state/content_id' => '12', 'rooms/movie-12/state/content_num' => null]);
+        $message = $this->send('alice', 'movie-12')->assertCreated()->json('data.id');
+        $this->postJson($join, ['type' => 'movie', 'content_id' => 'Ab9cDe1234'])
+            ->assertOk()->assertJsonPath('data.room_id', 'movie-12')->assertJsonPath('data.content_id', 'Ab9cDe1234');
+        $this->getJson('/api/v2/chat/rooms/movie-12/messages')->assertOk()->assertJsonPath('data.messages.0.id', $message);
+        $this->asUser('bob')->postJson($join, ['type' => 'movie', 'content_id' => 'Ab9cDe1234'])->assertOk();
+        $this->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.rooms.0.key', 'movie:Ab9cDe1234')
+            ->assertJsonPath('data.rooms.0.unread_count', 1);
+        $this->send('bob', 'movie-12', ['moment' => ['seconds' => 10, 'content_type' => 'movie', 'content_id' => 'Ab9cDe1234']])->assertCreated();
+        $this->send('bob', 'movie-12', ['moment' => ['seconds' => 10, 'content_type' => 'movie', 'content_id' => '12']])->assertCreated();
+        $this->send('bob', 'movie-12', ['moment' => ['seconds' => 10, 'content_type' => 'movie', 'content_id' => 'another-movie']])->assertUnprocessable();
+        $this->store->update(['rooms/movie-12/members/bob/active' => false]);
+        $this->postJson($join, ['type' => 'movie', 'content_id' => 'Ab9cDe1234'])->assertForbidden();
+    }
+
+    public function test_episode_chat_uses_the_current_episode_catalog(): void
+    {
+        $id = '00000000-0000-4000-8000-000000000001';
+        DB::table('episodes')->insert(['num' => 7, 'id' => $id, 'title' => 'Episode One']);
+        $this->asUser('alice')->postJson('/api/v2/chat/rooms/join', ['type' => 'episode', 'content_id' => $id])
+            ->assertOk()->assertJsonPath('data.room_id', 'episode-7')->assertJsonPath('data.content_title', 'Episode One');
+        $this->asUser('bob')->postJson('/api/v2/chat/rooms/join', ['type' => 'episode', 'content_id' => '7'])
+            ->assertOk()->assertJsonPath('data.room_id', 'episode-7');
+        $this->send('bob', 'episode-7', ['moment' => ['seconds' => 10, 'content_type' => 'episode', 'content_id' => $id]])->assertCreated();
+    }
+
+    public function test_content_chat_rejects_invalid_missing_and_unavailable_titles(): void
+    {
+        $join = '/api/v2/chat/rooms/join';
+        $this->asUser('alice')->postJson($join, ['type' => 'movie'])->assertUnprocessable();
+        $this->postJson($join, ['type' => 'movie', 'content_id' => 'bad/path'])->assertUnprocessable();
+        $this->postJson($join, ['type' => 'movie', 'content_id' => 'missing-movie'])->assertNotFound();
+        DB::table('movie')->insert(['num' => 1, 'id' => 'hidden', 'title' => 'Hidden', 'isEnable' => false]);
+        $this->postJson($join, ['type' => 'movie', 'content_id' => 'hidden'])->assertNotFound();
+        DB::table('movie')->where('num', 1)->update(['isEnable' => true, 'status' => 'Draft']);
+        $this->postJson($join, ['type' => 'movie', 'content_id' => 'hidden'])->assertNotFound();
+        DB::table('episodes')->insert(['num' => 1, 'id' => 'hidden-episode', 'title' => 'Hidden', 'is_active' => false]);
+        $this->postJson($join, ['type' => 'episode', 'content_id' => 'hidden-episode'])->assertNotFound();
+        DB::table('episodes')->where('num', 1)->update(['is_active' => true, 'status' => 'Draft']);
+        $this->postJson($join, ['type' => 'episode', 'content_id' => 'hidden-episode'])->assertNotFound();
+        $this->assertNull($this->store->get('rooms'));
     }
 
     public function test_movie_suggestions_are_resolved_on_server_and_moments_match_the_room(): void

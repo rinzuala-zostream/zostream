@@ -49,7 +49,7 @@ class ChatController extends Controller
             case 'join':
                 $p = $r->validate(['type' => 'required|in:global,movie,episode', 'content_id' => 'nullable|string|max:80']);
                 if ($p['type'] !== 'global') {
-                    abort_unless(ctype_digit($p['content_id'] ?? ''), 422, 'Choose a title.');
+                    abort_unless(preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $p['content_id'] ?? ''), 422, 'Choose a title.');
                 }
 
                 return $this->chat->join($actor, $p['type'], $p['type'] === 'global' ? null : $p['content_id']);

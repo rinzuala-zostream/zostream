@@ -99,24 +99,36 @@ class ChatService
 
     public function join(array $actor, string $type, ?string $content): array
     {
-        $id = $type === 'global' ? 'global' : $type.'-'.$content;
+        $title = null;
+        if ($type !== 'global') {
+            abort_unless(preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $content ?? ''), 422, 'Choose a valid title.');
+            $query = DB::table($type === 'movie' ? 'movie' : 'episodes');
+            // Playback uses public catalog IDs. Retain numeric IDs for older
+            // clients, but resolve both to one room so history stays together.
+            $title = (clone $query)->where('id', $content)->first();
+            if (! $title && ctype_digit($content)) {
+                $title = (clone $query)->where('num', $content)->first();
+            }
+            abort_unless($title && ($type === 'movie' ? $title->isEnable : $title->is_active)
+                && $title->status === 'Published', 404, 'This title is unavailable.');
+        }
+        $id = $type === 'global' ? 'global' : $type.'-'.$title->num;
 
-        return $this->locked($id, function () use ($actor, $type, $content, $id) {
+        return $this->locked($id, function () use ($actor, $type, $title, $id) {
             $uid = $actor['uid'];
             $s = $this->store->get("rooms/$id/state");
             if (! $s) {
-                $title = null;
-                if ($type !== 'global') {
-                    abort_unless(ctype_digit((string) $content), 422, 'Choose a valid title.');
-                    $title = DB::table($type === 'movie' ? 'movie' : 'episode')->where('num', $content)->where('isEnable', true)->value('title');
-                    abort_unless($title, 404, 'This title is unavailable.');
-                }
-                $s = ['active' => true, 'can_send' => true, 'room_type' => $type, 'content_id' => $content,
-                    'content_type' => $type === 'global' ? null : $type, 'content_title' => $title,
-                    'room_name' => $type === 'global' ? 'Global Chat' : $title, 'sync_cursor' => 0];
+                $s = ['active' => true, 'can_send' => true, 'room_type' => $type, 'content_id' => $title ? (string) $title->id : null,
+                    'content_num' => $title ? (string) $title->num : null,
+                    'content_type' => $type === 'global' ? null : $type, 'content_title' => $title?->title,
+                    'room_name' => $type === 'global' ? 'Global Chat' : $title->title, 'sync_cursor' => 0];
                 $this->store->update(["rooms/$id/state" => $s]);
             }
             $this->room($id);
+            if ($title && (($s['content_id'] ?? null) !== (string) $title->id || ! isset($s['content_num']))) {
+                $this->store->update(["rooms/$id/state/content_id" => (string) $title->id,
+                    "rooms/$id/state/content_num" => (string) $title->num]);
+            }
             $newIndex = ! $this->store->get("user_rooms/$uid/$id");
             $this->store->update(["user_rooms/$uid/$id" => true]);
             $member = $this->store->get("rooms/$id/members/$uid");
@@ -252,7 +264,8 @@ class ChatService
                 $invitation = ['room_id' => $p['room_invite']['room_id'], 'room_name' => $target['room_name'], 'active' => true];
             }
             if (isset($p['moment'])) {
-                abort_unless(($s['content_id'] ?? null) === $p['moment']['content_id'] && ($s['content_type'] ?? null) === $p['moment']['content_type'], 422, 'This movie moment belongs to another title.');
+                abort_unless(in_array($p['moment']['content_id'], array_filter([$s['content_id'] ?? null, $s['content_num'] ?? null]), true)
+                    && ($s['content_type'] ?? null) === $p['moment']['content_type'], 422, 'This movie moment belongs to another title.');
             }
             $markStage('validation_and_extra_reads_ms');
             $cursor = $this->store->nextCursor();
