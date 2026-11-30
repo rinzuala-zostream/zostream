@@ -64,6 +64,17 @@ class ChatListPositionerTest {
         assertNotNull(target)
         assertTrue(target.top >= list.paddingTop)
     }
+    @Test fun unreadOpeningLeavesOlderMessagesVisibleAboveTheMarker() = withList { list ->
+        var positioned = false
+        ChatListPositioner.position(list, 8, true, { true }, topFraction = 0.35f) { positioned = it }
+        settle(list)
+        assertTrue(positioned)
+        assertTrue(list.firstVisiblePosition < 8)
+        val marker = list.getChildAt(8 - list.firstVisiblePosition)
+        assertTrue(marker.top > list.paddingTop)
+        assertTrue(marker.bottom <= list.height - list.paddingBottom)
+    }
+
     @Test fun newestTallRowIsAnchoredToBottomWithoutDoubleCountingPadding() = withList { list ->
         var positioned = false
         ChatListPositioner.position(list, 99, false, { true }) { positioned = it }
@@ -72,6 +83,15 @@ class ChatListPositionerTest {
         assertEquals(99, list.lastVisiblePosition)
         assertTrue("Last row bottom=${list.getChildAt(list.childCount - 1).bottom}, viewport=${list.height}, padding=${list.paddingBottom}",
             list.getChildAt(list.childCount - 1).bottom <= list.height - list.paddingBottom + 2)
+    }
+    @Test fun disabledTypingFooterIsFullyVisibleBelowTheLastMessage() = withList { list ->
+        list.addFooterView(TextView(list.context).apply { text = "Typing…"; minHeight = 48 }, null, false)
+        var positioned = false
+        ChatListPositioner.position(list, list.count - 1, false, { true }) { positioned = it }
+        settle(list)
+        assertTrue(positioned)
+        assertEquals(list.count - 1, list.lastVisiblePosition)
+        assertEquals(list.height - list.paddingBottom, list.getChildAt(list.childCount - 1).bottom)
     }
     @Test fun queuedPositionForAnOldRoomDoesNotMoveTheNewRoom() = withList { list ->
         var current = true
