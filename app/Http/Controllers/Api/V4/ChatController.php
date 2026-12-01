@@ -72,6 +72,7 @@ class ChatController extends Controller
             case 'message':
                 $this->chat->room($room, $uid);
                 $m = $this->chat->message($room, $id);
+
                 return $this->chat->publicMessage($m, $uid);
             case 'token':
             case 'lease':
@@ -205,11 +206,22 @@ class ChatController extends Controller
             $this->chat->store->update([$path => ['expires_at' => ($p['visible'] ?? true) ? now()->addSeconds(90)->valueOf() : 0,
                 'chat_visible' => ($p['visible'] ?? true) && ($p['chat_visible'] ?? false), 'sequence' => $p['visibility_sequence'] ?? 0]]);
         }
-        $count = 0;
-        foreach ($this->chat->store->get("room_presence/$room") ?? [] as $sessions) {
-            if (collect($sessions)->contains(fn ($s) => ($s['expires_at'] ?? 0) > now()->valueOf())) {
-                $count++;
-            }
+        // All viewers share one count scan per five seconds. Presence writes
+        // above remain immediate for push suppression and visibility ordering.
+        $cacheKey = 'chat:online-count:v1:'.hash('sha256', $room);
+        $count = \Illuminate\Support\Facades\Cache::get($cacheKey);
+        if ($count === null) {
+            $count = \Illuminate\Support\Facades\Cache::lock($cacheKey.':lock', 10)->block(5,
+                fn () => \Illuminate\Support\Facades\Cache::remember($cacheKey, 5, function () use ($room) {
+                    $count = 0;
+                    foreach ($this->chat->store->get("room_presence/$room") ?? [] as $sessions) {
+                        if (collect($sessions)->contains(fn ($s) => ($s['expires_at'] ?? 0) > now()->valueOf())) {
+                            $count++;
+                        }
+                    }
+
+                    return $count;
+                }));
         }
 
         return ['online_count' => $count];

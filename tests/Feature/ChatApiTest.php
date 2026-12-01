@@ -17,10 +17,16 @@ class MemoryChatStore extends FirebaseChatStore
 {
     public array $data = [];
 
+    public array $gets = [];
+
+    public array $queries = [];
+
     private int $cursor = 0;
 
     public function get(string $path): mixed
     {
+        $this->gets[] = $path;
+
         return data_get($this->data, str_replace('/', '.', $path));
     }
 
@@ -48,6 +54,7 @@ class MemoryChatStore extends FirebaseChatStore
 
     public function query(string $path, string $order = 'cursor', int|string|null $start = null, int|string|null $end = null, ?int $limit = null, bool $first = false): array
     {
+        $this->queries[] = compact('path', 'order', 'start', 'end', 'limit', 'first');
         $items = $this->get($path) ?? [];
         $value = fn ($r, $key) => match ($order) {
             '$key' => (string) $key, '$value' => $r, default => $r[$order] ?? null
@@ -127,6 +134,79 @@ class ChatApiTest extends TestCase
     private function send(string $uid, string $room = 'global', array $extra = []): \Illuminate\Testing\TestResponse
     {
         return $this->asUser($uid)->postJson("/api/v2/chat/rooms/$room/messages", array_merge(['body' => 'Hello', 'request_id' => (string) Str::uuid()], $extra));
+    }
+
+    public function test_unread_index_backfills_legacy_history_once_and_keeps_exact_counts(): void
+    {
+        $updates = [];
+        for ($id = 1; $id <= 250; $id++) {
+            $updates["rooms/global/messages/$id"] = ['id' => (string) $id, 'cursor' => $id,
+                'sender_id' => $id % 2 ? 'alice' : 'bob', 'deleted' => $id === 1,
+                'body' => str_repeat('Legacy message body ', 100)];
+        }
+        $updates['rooms/global/last_message_id'] = '250';
+        $this->store->update($updates);
+        $this->join('alice');
+        $this->join('bob');
+        $this->store->queries = [];
+        $this->asUser('bob')->getJson('/api/v2/chat/unread')->assertOk()
+            ->assertJsonPath('data.total_unread', 124)->assertJsonPath('data.rooms.0.first_unread_id', '3');
+        $this->assertNotEmpty($this->store->queries);
+        foreach ($this->store->queries as $query) {
+            $this->assertNotSame('rooms/global/messages', $query['path'], 'Warm unread queries must not download message bodies.');
+            if (str_starts_with($query['path'], 'room_message_index/')) {
+                $this->assertSame(100, $query['limit']);
+            }
+        }
+        $this->store->queries = [];
+        $this->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.total_unread', 124);
+        $this->assertEmpty(array_filter($this->store->queries, fn ($q) => str_starts_with($q['path'], 'room_message_index/')));
+        $this->assertSame(['sender_id' => 'alice', 'deleted' => true], $this->store->get('room_message_index/global/'.FirebaseChatStore::key(1)));
+
+        $message = $this->send('alice')->assertCreated()->json('data.id');
+        $this->asUser('bob')->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.total_unread', 125);
+        $this->postJson('/api/v2/chat/rooms/global/read', ['message_id' => '100'])->assertOk()
+            ->assertJsonPath('data.badge.unread_count', 76)->assertJsonPath('data.badge.first_unread_id', '101');
+        $this->postJson('/api/v2/chat/rooms/global/read', ['message_id' => $message])->assertOk()
+            ->assertJsonPath('data.badge.unread_count', 0)->assertJsonPath('data.badge.first_unread_id', null);
+        // Cached unread data never bypasses the current access check.
+        $this->store->update(['rooms/global/members/bob/active' => false]);
+        $this->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.rooms', []);
+    }
+
+    public function test_unread_index_backfill_resumes_after_the_last_committed_batch(): void
+    {
+        $this->store->update([
+            'room_message_index_progress/legacy' => ['after' => 100, 'through' => 101],
+            'room_message_index/legacy/'.FirebaseChatStore::key(100) => ['sender_id' => 'alice', 'deleted' => false],
+            'rooms/legacy/messages/101' => ['id' => '101', 'cursor' => 101, 'sender_id' => 'alice'],
+        ]);
+        $this->artisan('chat:index-messages legacy')->assertSuccessful();
+        $this->assertTrue($this->store->get('room_message_index_ready/legacy'));
+        $this->assertNull($this->store->get('room_message_index_progress/legacy'));
+        $this->assertNotNull($this->store->get('room_message_index/legacy/'.FirebaseChatStore::key(101)));
+        $queries = array_values(array_filter($this->store->queries, fn ($q) => $q['path'] === 'rooms/legacy/messages'));
+        $this->assertCount(1, $queries);
+        $this->assertSame(101, $queries[0]['start']);
+        $this->assertSame(101, $queries[0]['end']);
+    }
+
+    public function test_heartbeats_share_online_count_scan_but_write_visibility_immediately(): void
+    {
+        $this->join('alice');
+        $this->join('bob');
+        $path = '/api/v2/chat/rooms/global/heartbeat';
+        $this->asUser('alice')->postJson($path, ['visible' => true, 'visibility_id' => 'phone'])->assertOk()->assertJsonPath('data.online_count', 1);
+        $this->store->gets = [];
+        $this->asUser('bob')->postJson($path, ['visible' => true, 'chat_visible' => true, 'visibility_id' => 'phone'])->assertOk()->assertJsonPath('data.online_count', 1);
+        $this->assertNotContains('room_presence/global', $this->store->gets);
+        $this->assertTrue(array_values($this->store->get('room_presence/global/bob'))[0]['chat_visible']);
+        $this->travel(6)->seconds();
+        $this->postJson($path, ['visible' => true, 'visibility_id' => 'phone', 'visibility_sequence' => 1])->assertOk()->assertJsonPath('data.online_count', 2);
+        $this->travel(91)->seconds();
+        $this->asUser('alice')->postJson($path, ['visible' => true, 'visibility_id' => 'phone', 'visibility_sequence' => 1])->assertOk()->assertJsonPath('data.online_count', 1);
+        $this->store->update(['rooms/global/members/bob/active' => false]);
+        $this->asUser('bob')->postJson($path, ['visible' => true])->assertForbidden();
     }
 
     public function test_authentication_and_server_owned_sender_permissions(): void
@@ -490,6 +570,7 @@ class ChatApiTest extends TestCase
                 'sender_id' => 'alice', 'sender_name' => 'Alice', 'client_op_id' => 'r'.$id,
                 'body' => 'Message '.$id, 'spoiler' => false, 'deleted' => false,
                 'created_at_iso' => now()->toIso8601String(), 'cursor' => $id];
+            $updates['room_message_index/global/'.FirebaseChatStore::key($id)] = ['sender_id' => 'alice', 'deleted' => false];
         }
         $updates['rooms/global/last_message_id'] = '174';
         $this->store->update($updates);

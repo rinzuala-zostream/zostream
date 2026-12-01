@@ -198,6 +198,7 @@ class ChatService
 
     private function event(array &$updates, string $room, array $record, int $cursor, string $kind, ?array $members = null): void
     {
+        $updates["room_message_index/$room/".FirebaseChatStore::key($record['cursor'])] = ChatMessageIndex::entry($record);
         foreach ($members ?? $this->members($room) as $uid => $member) {
             $uid = (string) $uid;
             $updates["user_messages/$uid/$room/".$record['id']] = $record;
@@ -366,18 +367,8 @@ class ChatService
     private function firstUnread(string $room, string $uid): ?string
     {
         $after = (int) ($this->store->get("reads/$uid/$room") ?? 0);
-        do {
-            $page = $this->store->query("rooms/$room/messages", 'cursor', $after + 1, null, 31, true);
-            uasort($page, fn ($a, $b) => $a['cursor'] <=> $b['cursor']);
-            foreach ($page as $r) {
-                if ($r['sender_id'] !== $uid && ! ($r['deleted'] ?? false)) {
-                    return (string) $r['id'];
-                }
-                $after = (int) $r['cursor'];
-            }
-        } while (count($page) === 31);
 
-        return null;
+        return (new ChatMessageIndex($this->store))->firstUnread($room, $uid, $after);
     }
 
     public function sync(string $room, string $uid, int $cursor): array
@@ -406,15 +397,13 @@ class ChatService
     {
         $s = $state ?? $this->room($room, $uid);
         $read = (int) ($this->store->get("reads/$uid/$room") ?? 0);
-        $unread = array_filter($this->store->query("rooms/$room/messages", 'cursor', $read + 1),
-            fn ($r) => $r['sender_id'] !== $uid && ! ($r['deleted'] ?? false));
-        uasort($unread, fn ($a, $b) => $a['cursor'] <=> $b['cursor']);
+        $unread = (new ChatMessageIndex($this->store))->unread($room, $uid, $read, (int) ($s['sync_cursor'] ?? 0));
 
         return ['room_id' => $room, 'key' => $s['room_type'] === 'global' ? 'global' : ($s['room_type'] === 'invite' ? 'invite:'.$room : $s['room_type'].':'.$s['content_id']),
             'kind' => 'read', 'snapshot_cursor' => (string) $snapshot, 'read_through' => (string) $read,
-            'unread_count' => count($unread), 'last_read_message_id' => (string) $read,
+            'unread_count' => $unread['count'], 'last_read_message_id' => (string) $read,
             'last_message_id' => (string) ($this->store->get("rooms/$room/last_message_id") ?? '0'),
-            'first_unread_id' => $unread ? (string) reset($unread)['id'] : null];
+            'first_unread_id' => $unread['first']];
     }
 
     public function unread(string $uid, string $type = 'global', ?string $content = null): array
