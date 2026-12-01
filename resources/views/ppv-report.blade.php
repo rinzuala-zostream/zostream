@@ -42,8 +42,8 @@
             </dl>
             <p class="explain">Total price = base price + GST + platform fee (when enabled).</p>
             @if($content['price_breakdown']['share_enabled'])
-                <p>Revenue shares are calculated from the base price. GST and platform fee are not included in the split.</p>
-                <p>Zo Stream receives {{ number_format($content['price_breakdown']['zostream_share_percent'], 2) }}% (INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }}). The content owner receives {{ number_format($content['price_breakdown']['content_owner_share_percent'], 2) }}% (INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}).</p>
+                <p>The content owner share is calculated from the original PPV base. Any subscription discount is deducted from Zo Stream's share. GST and platform fee are excluded.</p>
+                <p>Zo Stream receives INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }}. The content owner receives {{ number_format($content['price_breakdown']['content_owner_share_percent'], 2) }}% of the PPV base (INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}).</p>
             @endif
         </section>
     @endif

@@ -1161,7 +1161,8 @@ class MovieController extends Controller
                 'final_ppv_price' => $this->totalPpvPrice($movie, $movie->ppv_amount ?? 0, $discountPercent),
                 'price_breakdown' => app(PpvPricingService::class)->priceBreakdown(
                     $movie,
-                    $this->calculateFinalPpvPrice($movie->ppv_amount ?? 0, $discountPercent)
+                    $this->calculateFinalPpvPrice($movie->ppv_amount ?? 0, $discountPercent),
+                    (float) ($movie->ppv_amount ?? 0)
                 ),
             ]
         ]);
@@ -1205,7 +1206,8 @@ class MovieController extends Controller
                 'final_ppv_price' => $this->totalPpvPrice($episode, $episode->amount ?? 0, $discountPercent),
                 'price_breakdown' => app(PpvPricingService::class)->priceBreakdown(
                     $episode,
-                    $this->calculateFinalPpvPrice($episode->amount ?? 0, $discountPercent)
+                    $this->calculateFinalPpvPrice($episode->amount ?? 0, $discountPercent),
+                    (float) ($episode->amount ?? 0)
                 ),
                 'season' => $episode->season ? [
                     'id' => $episode->season->id,
@@ -1265,7 +1267,7 @@ class MovieController extends Controller
         $amount = (float) $amount;
         $discountedAmount = $this->calculateFinalPpvPrice($amount, $discountPercent);
         $breakdown = $item
-            ? app(PpvPricingService::class)->priceBreakdown($item, $discountedAmount)
+            ? app(PpvPricingService::class)->priceBreakdown($item, $discountedAmount, $amount)
             : ['total_collect_amount' => $discountedAmount];
 
         return [

@@ -94,30 +94,38 @@ class PpvPricingService
         return null;
     }
 
-    public function priceBreakdown(Model $item, float $discountedBaseAmount): array
+    public function priceBreakdown(Model $item, float $discountedBaseAmount, ?float $originalBaseAmount = null): array
     {
         $base = round(max($discountedBaseAmount, 0), 2);
+        $originalBase = round(max($originalBaseAmount ?? $discountedBaseAmount, 0), 2);
+        $subscriptionDiscount = round(max($originalBase - $base, 0), 2);
         $gst = (bool) ($item->ppv_gst_enabled ?? false) ? round((float) ($item->ppv_gst_amount ?? 0), 2) : 0.0;
         $platformFee = (bool) ($item->ppv_platform_fee_enabled ?? false) ? round((float) ($item->ppv_platform_fee_amount ?? 0), 2) : 0.0;
         $shareEnabled = (bool) ($item->ppv_share_enabled ?? false);
         $zoPercent = $shareEnabled ? min(100, max(0, (float) ($item->ppv_zostream_share_percent ?? 0))) : 0.0;
         $ownerPercent = $shareEnabled ? min(100, max(0, (float) ($item->ppv_owner_share_percent ?? 0))) : 0.0;
+        $totalCollected = round($base + $gst + $platformFee, 2);
+        $shareBasis = $originalBase;
+        $zoGrossShare = round($shareBasis * $zoPercent / 100, 2);
 
         return [
             'base_amount' => $base,
+            'original_base_amount' => $originalBase,
             'discounted_base_amount' => $base,
+            'subscription_discount_amount' => $subscriptionDiscount,
             'gst_enabled' => (bool) ($item->ppv_gst_enabled ?? false),
             'gst_amount' => $gst,
             'gst_percent' => $base > 0 ? round(($gst / $base) * 100, 2) : 0.0,
             'platform_fee_enabled' => (bool) ($item->ppv_platform_fee_enabled ?? false),
             'platform_fee_amount' => $platformFee,
-            'total_collect_amount' => round($base + $gst + $platformFee, 2),
+            'total_collect_amount' => $totalCollected,
             'share_enabled' => $shareEnabled,
             'zostream_share_percent' => $zoPercent,
-            'zostream_share_amount' => round($base * $zoPercent / 100, 2),
+            'zostream_gross_share_amount' => $zoGrossShare,
+            'zostream_share_amount' => $shareEnabled ? round($zoGrossShare - $subscriptionDiscount, 2) : 0.0,
             'content_owner_share_percent' => $ownerPercent,
-            'content_owner_share_amount' => round($base * $ownerPercent / 100, 2),
-            'share_basis_amount' => $base,
+            'content_owner_share_amount' => round($shareBasis * $ownerPercent / 100, 2),
+            'share_basis_amount' => $shareBasis,
         ];
     }
 

@@ -80,7 +80,7 @@ watch(() => [route.params.type, route.params.id], load);
                 </dl>
             </section>
             <section v-if="detail.price_breakdown" class="admin-table-card ppv-breakdown">
-                <header><b>Amount collected and revenue split</b><span>GST and platform fee are added to the PPV base and excluded from the share calculation.</span></header>
+                <header><b>Amount collected and revenue split</b><span>Content owner share uses the original PPV base. Subscription discount is deducted from Zo Stream's share; GST and platform fee are excluded.</span></header>
                 <dl class="ppv-breakdown-grid">
                     <div><dt>PPV base amount</dt><dd>{{ money(detail.price_breakdown.base_amount) }}</dd></div>
                     <div v-if="detail.price_breakdown.gst_enabled"><dt>GST added · {{ detail.price_breakdown.gst_percent }}%</dt><dd>{{ money(detail.price_breakdown.gst_amount) }}</dd></div>
@@ -89,8 +89,8 @@ watch(() => [route.params.type, route.params.id], load);
                 </dl>
                 <div v-if="detail.price_breakdown.share_enabled" class="ppv-share-split">
                     <div><span>Zo Stream · {{ detail.price_breakdown.zostream_share_percent }}%</span><b>{{ money(detail.price_breakdown.zostream_share_amount) }}</b></div>
-                    <div><span>Content owner · {{ detail.price_breakdown.content_owner_share_percent }}%</span><b>{{ money(detail.price_breakdown.content_owner_share_amount) }}</b></div>
-                    <small>Split basis {{ money(detail.price_breakdown.share_basis_amount) }}; GST and platform fee are outside the split.</small>
+                    <div><span>Content owner · {{ detail.price_breakdown.content_owner_share_percent }}% of PPV base</span><b>{{ money(detail.price_breakdown.content_owner_share_amount) }}</b></div>
+                    <small>Zo Stream: base share {{ money(detail.price_breakdown.zostream_gross_share_amount) }} − subscription discount {{ money(detail.price_breakdown.subscription_discount_amount) }} = {{ money(detail.price_breakdown.zostream_share_amount) }}. Content owner share uses the original PPV base {{ money(detail.price_breakdown.share_basis_amount) }}. GST and platform fee are excluded. Item overview has no subscriber selected, so its discount is ₹0; the subscriber's actual discount is deducted per purchase.</small>
                 </div>
                 <p v-else class="ppv-breakdown-note">Revenue split is not configured for this item.</p>
             </section>
