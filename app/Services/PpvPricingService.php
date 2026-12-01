@@ -119,6 +119,7 @@ class PpvPricingService
             'platform_fee_enabled' => (bool) ($item->ppv_platform_fee_enabled ?? false),
             'platform_fee_amount' => $platformFee,
             'total_collect_amount' => $totalCollected,
+            'shareable_collected_amount' => round($totalCollected - $gst - $platformFee, 2),
             'share_enabled' => $shareEnabled,
             'zostream_share_percent' => $zoPercent,
             'zostream_gross_share_amount' => $zoGrossShare,
