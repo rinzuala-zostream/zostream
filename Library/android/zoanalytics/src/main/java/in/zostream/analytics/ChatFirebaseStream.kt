@@ -151,7 +151,7 @@ internal class ChatFirebaseStream(
                 }
             }
         }, denied)
-        if (scope != null) observations += source.observe("chat_v1/user_messages/$user/$scope", 30, cursor, { snapshot ->
+        if (scope != null) observations += source.observe("chat_v1/rooms/$scope/messages", 30, cursor, { snapshot ->
             if (valid(run)) messages = snapshot.keys().asSequence().mapNotNull { key ->
                 snapshot.optJSONObject(key)?.let { it.optString("id") to it }
             }.toMap()

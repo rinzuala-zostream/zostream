@@ -36,7 +36,11 @@ class MovieSchedule extends Command
 
     protected function handleMovies()
     {
+        $dueBefore = today()->addDay()->toDateString();
         $movies = MovieModel::where('status', 'Scheduled')
+            ->whereNotNull('create_date')
+            ->where('create_date', '<', $dueBefore)
+            ->select(['num', 'id', 'title', 'cover_img', 'create_date'])
             ->orderBy('num')
             ->get()
             ->filter(fn ($movie) => $this->isDue($movie->create_date))
@@ -60,7 +64,11 @@ class MovieSchedule extends Command
 
     protected function handleSeasons()
     {
+        $dueBefore = today()->addDay()->toDateString();
         $seasons = Season::where('status', 'Scheduled')
+            ->whereNotNull('release_date')
+            ->where('release_date', '<', $dueBefore)
+            ->select(['num', 'id', 'movie_id', 'title', 'poster', 'release_date', 'status'])
             ->with('movie')
             ->orderBy('num')
             ->get()
@@ -80,7 +88,11 @@ class MovieSchedule extends Command
 
     protected function handleEpisodes()
     {
+        $dueBefore = today()->addDay()->toDateString();
         $episodes = Episode::where('status', 'Scheduled')
+            ->whereNotNull('release_date')
+            ->where('release_date', '<', $dueBefore)
+            ->select(['num', 'id', 'season_id', 'title', 'thumbnail', 'release_date', 'status'])
             ->with('season.movie')
             ->orderBy('num')
             ->get()

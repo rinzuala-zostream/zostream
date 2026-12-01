@@ -172,7 +172,7 @@ final class ChatFirebaseStream {
             }
         }, onError: failed))
         if let roomID {
-            observations.append(source.observe(path: "chat_v1/user_messages/\(uid)/\(roomID)", limit: 30, afterCursor: cursor, onValue: { [weak self] snapshot in
+            observations.append(source.observe(path: "chat_v1/rooms/\(roomID)/messages", limit: 30, afterCursor: cursor, onValue: { [weak self] snapshot in
                 guard let self, self.valid(run) else { return }
                 var records: [String: [String: Any]] = [:]
                 for value in snapshot.values {

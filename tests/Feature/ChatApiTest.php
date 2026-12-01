@@ -310,7 +310,8 @@ class ChatApiTest extends TestCase
     {
         $room = $this->privateRoom();
         $id = $this->send('alice', $room)->json('data.id');
-        $this->assertNotNull($this->store->get("user_messages/bob/$room/$id"));
+        $this->assertNotNull($this->store->get("rooms/$room/messages/$id"));
+        $this->assertNull($this->store->get("user_messages/bob/$room/$id"));
         $this->asUser('bob')->getJson("/api/v2/chat/rooms/$room/messages")->assertJsonCount(1, 'data.messages');
         $this->asUser('bob')->getJson('/api/v2/chat/blocks')->assertNotFound();
         $this->asUser('bob')->postJson('/api/v2/chat/blocks', ['user_id' => 'alice', 'blocked' => true])->assertNotFound();

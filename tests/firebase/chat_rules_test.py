@@ -54,7 +54,7 @@ assert status == 200, response
 now = int(time.time() * 1000)
 seed = {'chat_v1': {
     'access': {'alice': {'s': {'expires_at': now + 90000}}, 'bob': {'s': {'expires_at': now + 90000}}, 'eve': {'s': {'expires_at': now + 90000}}},
-    'rooms': {'global': {'state': {'active': True, 'can_send': True}, 'members': {'alice': {'active': True, 'can_send': True}, 'bob': {'active': True, 'can_send': True}}}},
+    'rooms': {'global': {'state': {'active': True, 'can_send': True}, 'members': {'alice': {'active': True, 'can_send': True}, 'bob': {'active': True, 'can_send': True}}, 'messages': {'1': {'id': '1', 'cursor': 1}}}},
     'user_messages': {'alice': {'global': {'1': {'id': '1', 'cursor': 1}}}, 'bob': {'global': {'1': {'id': '1', 'cursor': 1}}}},
     'user_account_events': {'alice': {'1': {'cursor': 1}}},
 }}
@@ -64,6 +64,9 @@ check('GET', 'chat_v1/user_messages/alice/global', 401)
 check('GET', 'chat_v1/user_messages/alice/global', 200, token=alice)
 check('GET', 'chat_v1/user_messages/alice/global', 401, token=bob)
 check('GET', 'chat_v1/user_messages/eve/global', 401, token=eve)
+check('GET', 'chat_v1/rooms/global/messages', 200, token=alice)
+check('GET', 'chat_v1/rooms/global/messages', 401, token=eve)
+check('GET', 'chat_v1/rooms/global/messages', 401, token=jwt('alice', 'revoked'))
 check('GET', 'chat_v1/user_messages/alice/global', 401, token=jwt('alice', 'revoked'))
 check('PUT', 'chat_v1/rooms/global/messages/2', 401, {'body': 'bypass'}, alice)
 check('PUT', 'chat_v1/rooms/global/members/eve', 401, {'active': True}, alice)
@@ -83,10 +86,13 @@ check('DELETE', 'chat_v1/room_typing/global/alice_session', 401, token=bob)
 check('DELETE', 'chat_v1/room_typing/global/alice_session', 200, token=alice)
 request('PUT', 'chat_v1/rooms/global/members/alice/active', False)
 check('GET', 'chat_v1/user_messages/alice/global', 401, token=alice)
+check('GET', 'chat_v1/rooms/global/messages', 401, token=alice)
 request('PUT', 'chat_v1/rooms/global/members/alice/active', True)
 request('PUT', 'chat_v1/rooms/global/state/expires_at', now - 1)
 check('GET', 'chat_v1/user_messages/alice/global', 401, token=alice)
+check('GET', 'chat_v1/rooms/global/messages', 401, token=alice)
 request('DELETE', 'chat_v1/rooms/global/state/expires_at')
 request('PUT', 'chat_v1/access/alice/s/expires_at', now - 1)
 check('GET', 'chat_v1/user_messages/alice/global', 401, token=alice)
-print('RTDB rules: 22 access and typing checks passed')
+check('GET', 'chat_v1/rooms/global/messages', 401, token=alice)
+print('RTDB rules: chat access and typing checks passed')

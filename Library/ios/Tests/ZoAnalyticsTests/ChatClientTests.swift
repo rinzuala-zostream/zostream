@@ -33,7 +33,7 @@ private final class FirebaseFixture: ChatFirebaseSource {
     func invalidate(owner: String, uid: String) {}
     func observe(path: String, limit: UInt?, afterCursor: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                  onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
-        if path.contains("user_messages") || path.contains("user_sync_events") { XCTAssertEqual(afterCursor, 4) }
+        if path.contains("/messages") || path.contains("user_sync_events") { XCTAssertEqual(afterCursor, 4) }
         observers[path] = onValue
         onValue(path == ".info/connected" ? ["value": true] : [:])
         return { [weak self] in self?.observers.removeValue(forKey: path) }
@@ -135,7 +135,7 @@ final class ChatClientTests: XCTestCase {
                 "id": id, "room_id": "17", "sender_id": sender, "sender_name": sender, "client_op_id": operation,
                 "body": "Hello", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": cursor
             ]
-            fixture.observers["chat_v1/user_messages/uid/17"]?(records)
+            fixture.observers["chat_v1/rooms/17/messages"]?(records)
             fixture.observers["chat_v1/user_sync_events/uid/17"]?([String(format: "%020d", cursor): [
                 "cursor": cursor, "kind": "created", "message_id": id, "overlay_live": true
             ]])
@@ -219,9 +219,9 @@ final class ChatClientTests: XCTestCase {
             }, typing: { _ in })
         stream.start()
         defer { stream.close() }
-        for _ in 0..<100 where fixture.observers["chat_v1/user_messages/uid/17"] == nil { await Task.yield() }
-        XCTAssertNotNil(fixture.observers["chat_v1/user_messages/uid/17"])
-        fixture.observers["chat_v1/user_messages/uid/17"]?(["501": [
+        for _ in 0..<100 where fixture.observers["chat_v1/rooms/17/messages"] == nil { await Task.yield() }
+        XCTAssertNotNil(fixture.observers["chat_v1/rooms/17/messages"])
+        fixture.observers["chat_v1/rooms/17/messages"]?(["501": [
             "id": "501", "room_id": "17", "sender_id": "uid", "sender_name": "Me", "client_op_id": "op",
             "body": "Hello", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": 5
         ]])
@@ -252,7 +252,7 @@ final class ChatClientTests: XCTestCase {
             }, typing: { _ in })
         stream.start()
         await fulfillment(of: [catchUp], timeout: 3)
-        fixture.observers["chat_v1/user_messages/uid/17"]?(["00000000000000000501": [
+        fixture.observers["chat_v1/rooms/17/messages"]?(["00000000000000000501": [
             "id": "501", "room_id": "17", "sender_id": "bob", "sender_name": "#Bob", "client_op_id": "request",
             "body": "Live", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": 5
         ]])

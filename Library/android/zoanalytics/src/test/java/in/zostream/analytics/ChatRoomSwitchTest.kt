@@ -58,7 +58,7 @@ class ChatRoomSwitchTest {
             override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
             override fun invalidate(owner: String, uid: String) = Unit
             override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
-                if (path.contains("user_messages") || path.contains("user_sync_events")) assertEquals(4L, afterCursor)
+                if (path.contains("/messages") || path.contains("user_sync_events")) assertEquals(4L, afterCursor)
                 observers[path] = onValue
                 onValue(if (path == ".info/connected") JSONObject().put("value", true) else JSONObject())
                 return Closeable { observers.remove(path) }
@@ -80,7 +80,7 @@ class ChatRoomSwitchTest {
         looper.idleFor(java.time.Duration.ofSeconds(1))
         val record = JSONObject().put("id", "501").put("room_id", "17").put("sender_id", "bob").put("sender_name", "#Bob")
             .put("client_op_id", "request").put("body", "Live").put("created_at_iso", "2026-11-27T00:00:00Z").put("cursor", 5)
-        observers.getValue("chat_v1/user_messages/uid/17")(JSONObject().put("00000000000000000501", record))
+        observers.getValue("chat_v1/rooms/17/messages")(JSONObject().put("00000000000000000501", record))
         val event = JSONObject().put("cursor", 5).put("kind", "created").put("message_id", "501").put("overlay_live", true)
         observers.getValue("chat_v1/user_sync_events/uid/17")(JSONObject().put("00000000000000000005", event))
         looper.idleFor(java.time.Duration.ofSeconds(1))

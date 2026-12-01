@@ -201,7 +201,6 @@ class ChatService
         $updates["room_message_index/$room/".FirebaseChatStore::key($record['cursor'])] = ChatMessageIndex::entry($record);
         foreach ($members ?? $this->members($room) as $uid => $member) {
             $uid = (string) $uid;
-            $updates["user_messages/$uid/$room/".$record['id']] = $record;
             $updates['user_sync_events/'.$uid.'/'.$room.'/'.FirebaseChatStore::key($cursor)] = [
                 'kind' => $kind, 'message_id' => $record['id'], 'cursor' => $cursor, 'overlay_live' => $kind === 'created'];
             $this->accountEvent($updates, $uid, $cursor);
@@ -381,7 +380,7 @@ class ChatService
         foreach (array_slice($items, 0, 100) as $item) {
             $cursor = max($cursor, $item['cursor']);
             if (in_array($item['kind'], ['created', 'deleted'])) {
-                $record = $this->store->get("user_messages/$uid/$room/".$item['message_id']);
+                $record = $this->store->get("rooms/$room/messages/".$item['message_id']);
                 if (! $record) {
                     continue;
                 }
