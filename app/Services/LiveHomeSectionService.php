@@ -33,6 +33,8 @@ class LiveHomeSectionService
         'genre',
         'poster',
         'cover_img',
+        'opt_poster_url',
+        'opt_cover_url',
         'isPremium',
         'isPayPerView',
         'release_on',
@@ -213,7 +215,7 @@ class LiveHomeSectionService
         }
         $allowed = $this->allowedMovies($mode, $includeAgeRestricted)
             ->whereIn('id', array_values(array_unique($ids)))
-            ->get(['id', 'poster', 'cover_img', 'isPremium', 'isPayPerView'])
+            ->get(['id', 'poster', 'cover_img', 'opt_poster_url', 'opt_cover_url', 'isPremium', 'isPayPerView'])
             ->keyBy(fn ($movie) => (string) $movie->id);
 
         foreach (['because_you_watched', 'top_picks_for_you', 'similar_movies'] as $key) {
@@ -330,7 +332,9 @@ class LiveHomeSectionService
         // AI model artifacts historically contain poster only. The API card must
         // carry the database cover image so every client renders the landscape cover.
         $item['cover_img'] = (string) ($movie->cover_img ?: $movie->poster ?: '');
+        $item['opt_cover_url'] = (string) ($movie->opt_cover_url ?? '');
         $item['poster'] = (string) ($movie->poster ?? '');
+        $item['opt_poster_url'] = (string) ($movie->opt_poster_url ?? '');
         $item['premium'] = (bool) $movie->isPremium;
         $item['ppv'] = (bool) $movie->isPayPerView;
 
@@ -637,7 +641,7 @@ class LiveHomeSectionService
 
     private function movieCard($movie): array
     {
-        return ['id' => (string) $movie->id, 'title' => (string) $movie->title, 'status' => 'Published', 'genre' => (string) ($movie->genre ?? ''), 'poster' => (string) ($movie->poster ?? ''), 'cover_img' => (string) ($movie->cover_img ?? ''), 'premium' => (bool) $movie->isPremium, 'ppv' => (bool) $movie->isPayPerView, 'release_on' => $movie->release_on ? (string) $movie->release_on : null];
+        return ['id' => (string) $movie->id, 'title' => (string) $movie->title, 'status' => 'Published', 'genre' => (string) ($movie->genre ?? ''), 'poster' => (string) ($movie->poster ?? ''), 'opt_poster_url' => (string) ($movie->opt_poster_url ?? ''), 'cover_img' => (string) ($movie->cover_img ?? ''), 'opt_cover_url' => (string) ($movie->opt_cover_url ?? ''), 'premium' => (bool) $movie->isPremium, 'ppv' => (bool) $movie->isPayPerView, 'release_on' => $movie->release_on ? (string) $movie->release_on : null];
     }
 
     private function episodeCard($episode): array
