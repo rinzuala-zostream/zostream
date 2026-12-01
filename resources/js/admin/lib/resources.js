@@ -49,24 +49,27 @@ const editorSectionDefinitions = {
         ['details', 'Movie details', ['title', 'genre', 'age_rating', 'director', 'description', 'duration', 'release_on', 'create_date']],
         ['artwork', 'Artwork', ['poster', 'cover_img', 'hero_img', 'title_img']],
         ['playback', 'Playback links', ['url', 'hls_url', 'dash_url', 'subtitle', 'token']],
-        ['publishing', 'Publishing & access', ['status', 'isPayPerView', 'ppv_amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent', 'isPremium', 'isAgeRestricted', 'isChildMode', 'isProtected', 'isEnable', 'isCompleted', 'isDubbed', 'isSubtitle', 'notification', 'refresh_latest']],
+        ['publishing', 'Publishing & access', ['status', 'isPremium', 'isAgeRestricted', 'isChildMode', 'isProtected', 'isEnable', 'isCompleted', 'isDubbed', 'isSubtitle', 'notification', 'refresh_latest']],
+        ['ppv', 'PPV pricing', ['isPayPerView', 'ppv_amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']],
         ['categories', 'Categories', ['isMizo', 'isHollywood', 'isBollywood', 'isKorean', 'isDocumentary', 'isSeason']],
     ],
     seasons: [
         ['details', 'Season details', ['movie_id', 'title', 'season_number', 'description']],
         ['artwork', 'Artwork', ['poster']],
-        ['publishing', 'Release & pricing', ['release_date', 'status', 'isPayPerView', 'amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']],
+        ['publishing', 'Release & pricing', ['release_date', 'status']],
+        ['ppv', 'PPV pricing', ['isPayPerView', 'amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']],
     ],
     episodes: [
         ['details', 'Episode details', ['movie_id', 'season_id', 'title', 'episode_number', 'description']],
         ['artwork', 'Thumbnail', ['thumbnail']],
         ['playback', 'Playback', ['url', 'type', 'quality']],
-        ['publishing', 'Release & access', ['release_date', 'status', 'is_active', 'isPremium', 'isPayPerView', 'amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent', 'notification', 'refresh_latest']],
+        ['publishing', 'Release & access', ['release_date', 'status', 'is_active', 'isPremium', 'notification', 'refresh_latest']],
+        ['ppv', 'PPV pricing', ['isPayPerView', 'amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']],
     ],
 };
 
 Object.entries(editorSectionDefinitions).forEach(([resourceKey, definitions]) => {
-    resources[resourceKey].sections = definitions.map(([id, label, fieldNames], index) => ({ id, label, fieldNames, defaultOpen: index === 0 }));
+    resources[resourceKey].sections = definitions.map(([id, label, fieldNames], index) => ({ id, label, fieldNames, defaultOpen: index === 0 || id === 'ppv' }));
 });
 
 export function normalizeForSubmit(key, source) {
