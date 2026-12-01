@@ -22,7 +22,7 @@
         @endforeach
     </nav>
     <dl class="metrics">
-        <article><dt>Base price</dt><dd>{{ $content['price'] === null ? 'A hnuaia title price en rawh' : 'INR '.number_format($content['price'], 2) }}</dd></article>
+        <article><dt>Base price</dt><dd>{{ $content['price'] === null ? 'See prices below' : 'INR '.number_format($content['price'], 2) }}</dd></article>
         <article><dt>Completed purchases · Lei tawh zat</dt><dd>{{ number_format($summary['purchases']) }}</dd></article>
         <article><dt>Successful payment total</dt><dd>
             @forelse($summary['currencies'] as $currency => $amount)
@@ -33,23 +33,24 @@
     </dl>
     @if($content['price_breakdown'])
         <section class="price-breakdown">
-            <h2>PPV man chhiar dan</h2>
+            <h2>Price breakdown</h2>
             <dl>
                 <div><dt>Base amount</dt><dd>INR {{ number_format($content['price_breakdown']['base_amount'], 2) }}</dd></div>
                 @if($content['price_breakdown']['gst_enabled'])<div><dt>GST · {{ number_format($content['price_breakdown']['gst_percent'], 2) }}%</dt><dd>+ INR {{ number_format($content['price_breakdown']['gst_amount'], 2) }}</dd></div>@endif
                 @if($content['price_breakdown']['platform_fee_enabled'])<div><dt>Platform fee</dt><dd>+ INR {{ number_format($content['price_breakdown']['platform_fee_amount'], 2) }}</dd></div>@endif
-                <div><dt>A zawng zawng</dt><dd>INR {{ number_format($content['price_breakdown']['total_collect_amount'], 2) }}</dd></div>
+                <div><dt>Total customer pays</dt><dd>INR {{ number_format($content['price_breakdown']['total_collect_amount'], 2) }}</dd></div>
             </dl>
+            <p class="explain">Total price = base price + GST + platform fee (when enabled).</p>
             @if($content['price_breakdown']['share_enabled'])
-                <p>Revenue share chu base amount atanga chhiar a ni; GST leh platform fee hi share-ah tel lo.</p>
-                <p>Zo Stream · {{ number_format($content['price_breakdown']['zostream_share_percent'], 2) }}%: INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }} · Content owner · {{ number_format($content['price_breakdown']['content_owner_share_percent'], 2) }}%: INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}</p>
+                <p>Revenue shares are calculated from the base price. GST and platform fee are not included in the split.</p>
+                <p>Zo Stream receives {{ number_format($content['price_breakdown']['zostream_share_percent'], 2) }}% (INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }}). The content owner receives {{ number_format($content['price_breakdown']['content_owner_share_percent'], 2) }}% (INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}).</p>
             @endif
         </section>
     @endif
     @if($children->isNotEmpty())
         <section class="titles"><h2>Season & episode prices</h2><ul>
             @foreach($children as $child)
-                <li><div class="child-info"><a href="{{ $child['url'] }}">{{ ucfirst($child['type']) }} · {{ $child['title'] }}</a><small>Base INR {{ number_format($child['price_breakdown']['base_amount'], 2) }} · GST {{ $child['price_breakdown']['gst_enabled'] ? 'INR '.number_format($child['price_breakdown']['gst_amount'], 2).' ('.number_format($child['price_breakdown']['gst_percent'], 2).'%)' : 'off' }} · Platform fee {{ $child['price_breakdown']['platform_fee_enabled'] ? 'INR '.number_format($child['price_breakdown']['platform_fee_amount'], 2) : 'off' }} @if($child['price_breakdown']['share_enabled']) · Zo Stream {{ number_format($child['price_breakdown']['zostream_share_percent'], 2) }}% / Owner {{ number_format($child['price_breakdown']['content_owner_share_percent'], 2) }}%@endif · A zawng zawng INR {{ number_format($child['price_breakdown']['total_collect_amount'], 2) }}</small></div><span class="child-price">INR {{ number_format($child['price'], 2) }}</span></li>
+                <li><div class="child-info"><a href="{{ $child['url'] }}">{{ ucfirst($child['type']) }} · {{ $child['title'] }}</a><small>Base price: INR {{ number_format($child['price_breakdown']['base_amount'], 2) }} · GST: {{ $child['price_breakdown']['gst_enabled'] ? 'INR '.number_format($child['price_breakdown']['gst_amount'], 2).' at '.number_format($child['price_breakdown']['gst_percent'], 2).'%' : 'not added' }} · Platform fee: {{ $child['price_breakdown']['platform_fee_enabled'] ? 'INR '.number_format($child['price_breakdown']['platform_fee_amount'], 2) : 'not added' }} @if($child['price_breakdown']['share_enabled']) · Zo Stream share: {{ number_format($child['price_breakdown']['zostream_share_percent'], 2) }}% (INR {{ number_format($child['price_breakdown']['zostream_share_amount'], 2) }}) · Content owner share: {{ number_format($child['price_breakdown']['content_owner_share_percent'], 2) }}% (INR {{ number_format($child['price_breakdown']['content_owner_share_amount'], 2) }})@endif · Total customer pays: INR {{ number_format($child['price_breakdown']['total_collect_amount'], 2) }}</small></div><span class="child-price">Base INR {{ number_format($child['price'], 2) }}</span></li>
             @endforeach
         </ul></section>
     @endif
