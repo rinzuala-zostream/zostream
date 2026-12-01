@@ -7,6 +7,7 @@ use App\Models\New\Episode;
 use App\Models\New\PaymentHistory;
 use App\Models\New\Season;
 use App\Models\PPVPaymentModel;
+use App\Services\PpvPricingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -118,12 +119,15 @@ class PublicPpvController extends Controller
     private function presentation($item, string $type): array
     {
         $available = $item->status === 'Published' && (bool) ($item->isEnable ?? $item->is_active ?? true);
+        $price = $type === 'parent' ? null : (float) ($item->ppv_amount ?? $item->amount ?? 0);
+        $breakdown = $price === null ? null : app(PpvPricingService::class)->priceBreakdown($item, $price);
 
         return [
             'title' => $item->title ?: ucfirst($type),
             'type' => $type,
             'poster' => $item->poster ?: $item->thumbnail,
-            'price' => $type === 'parent' ? null : (float) ($item->ppv_amount ?? $item->amount ?? 0),
+            'price' => $price,
+            'price_breakdown' => $breakdown,
             'status' => $available ? 'Available' : 'Unavailable',
             'url' => route('ppv.public', ['type' => $type, 'id' => $item->id ?: $item->num]),
         ];

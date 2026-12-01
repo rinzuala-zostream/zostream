@@ -6,7 +6,7 @@
     <meta name="robots" content="noindex, nofollow">
     <title>{{ $content['title'] }} · PPV report · Zo Stream</title>
     <style>
-        *{box-sizing:border-box}body{margin:0;background:#0b1220;color:#eef4ff;font:16px system-ui,sans-serif}main{max-width:1040px;margin:auto;padding:36px 20px}header{display:flex;gap:24px;align-items:center;margin:32px 0}img{width:110px;max-height:165px;object-fit:cover;border-radius:14px}h1{font-size:clamp(26px,5vw,40px);margin:8px 0}h2{font-size:20px}p,small,dt{color:#a8b7cc}a{color:#72e0d4}nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}nav a,.refresh{display:inline-block;padding:10px 16px;border:1px solid #33445c;border-radius:24px;text-decoration:none}nav a[aria-current=page]{background:#72e0d4;color:#0b1220;border-color:#72e0d4}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}article,.titles{padding:22px;background:#131f32;border:1px solid #293a52;border-radius:16px}dt{font-size:14px}dd{font-size:30px;font-weight:750;margin:12px 0 0;overflow-wrap:anywhere}dd small{font-size:16px}.titles{margin-top:24px}ul{list-style:none;padding:0}li{display:flex;gap:16px;justify-content:space-between;padding:14px 0;border-bottom:1px solid #293a52}footer{margin-top:24px;line-height:1.7}.brand{font-weight:800;letter-spacing:.15em;color:#72e0d4}.status{font-size:14px;color:#a8b7cc}@media(max-width:520px){.metrics{grid-template-columns:1fr}header{gap:14px}img{width:80px}li{flex-wrap:wrap}}
+        *{box-sizing:border-box}body{margin:0;background:#0b1220;color:#eef4ff;font:16px system-ui,sans-serif}main{max-width:1040px;margin:auto;padding:36px 20px}header{display:flex;gap:24px;align-items:center;margin:32px 0}img{width:110px;max-height:165px;object-fit:cover;border-radius:14px}h1{font-size:clamp(26px,5vw,40px);margin:8px 0}h2{font-size:20px}p,small,dt{color:#a8b7cc}a{color:#72e0d4}nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}nav a,.refresh{display:inline-block;padding:10px 16px;border:1px solid #33445c;border-radius:24px;text-decoration:none}nav a[aria-current=page]{background:#72e0d4;color:#0b1220;border-color:#72e0d4}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}article,.titles{padding:22px;background:#131f32;border:1px solid #293a52;border-radius:16px}dt{font-size:14px}dd{font-size:30px;font-weight:750;margin:12px 0 0;overflow-wrap:anywhere}dd small{font-size:16px}.titles{margin-top:24px}ul{list-style:none;padding:0}li{display:flex;gap:16px;justify-content:space-between;padding:14px 0;border-bottom:1px solid #293a52}.child-info{display:grid;gap:6px}.child-info small{font-size:12px;line-height:1.6}.child-price{white-space:nowrap;font-weight:700}footer{margin-top:24px;line-height:1.7}.brand{font-weight:800;letter-spacing:.15em;color:#72e0d4}.status{font-size:14px;color:#a8b7cc}.price-breakdown{margin-top:24px}.price-breakdown dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.price-breakdown dl div{padding:16px;background:#131f32;border:1px solid #293a52;border-radius:12px}.price-breakdown dd{font-size:18px;color:#72e0d4}.explain{font-size:13px;line-height:1.7}@media(max-width:650px){.price-breakdown dl{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.metrics{grid-template-columns:1fr}header{gap:14px}img{width:80px}li{flex-wrap:wrap}.child-price{width:100%}}
     </style>
 </head>
 <body>
@@ -22,7 +22,7 @@
         @endforeach
     </nav>
     <dl class="metrics">
-        <article><dt>Current price</dt><dd>{{ $content['price'] === null ? 'See title prices below' : 'INR '.number_format($content['price'], 2) }}</dd></article>
+        <article><dt>Base price</dt><dd>{{ $content['price'] === null ? 'A hnuaia title price en rawh' : 'INR '.number_format($content['price'], 2) }}</dd></article>
         <article><dt>Completed purchases · Lei tawh zat</dt><dd>{{ number_format($summary['purchases']) }}</dd></article>
         <article><dt>Successful payment total</dt><dd>
             @forelse($summary['currencies'] as $currency => $amount)
@@ -31,10 +31,25 @@
         </dd></article>
         <article><dt>Refunded / Cancelled payments</dt><dd>{{ number_format($summary['refunds']) }} / {{ number_format($summary['cancelled']) }}</dd></article>
     </dl>
+    @if($content['price_breakdown'])
+        <section class="price-breakdown">
+            <h2>PPV man chhiar dan</h2>
+            <dl>
+                <div><dt>Base amount</dt><dd>INR {{ number_format($content['price_breakdown']['base_amount'], 2) }}</dd></div>
+                @if($content['price_breakdown']['gst_enabled'])<div><dt>GST · {{ number_format($content['price_breakdown']['gst_percent'], 2) }}%</dt><dd>+ INR {{ number_format($content['price_breakdown']['gst_amount'], 2) }}</dd></div>@endif
+                @if($content['price_breakdown']['platform_fee_enabled'])<div><dt>Platform fee</dt><dd>+ INR {{ number_format($content['price_breakdown']['platform_fee_amount'], 2) }}</dd></div>@endif
+                <div><dt>A zawng zawng</dt><dd>INR {{ number_format($content['price_breakdown']['total_collect_amount'], 2) }}</dd></div>
+            </dl>
+            @if($content['price_breakdown']['share_enabled'])
+                <p>Revenue share chu base amount atanga chhiar a ni; GST leh platform fee hi share-ah tel lo.</p>
+                <p>Zo Stream · {{ number_format($content['price_breakdown']['zostream_share_percent'], 2) }}%: INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }} · Content owner · {{ number_format($content['price_breakdown']['content_owner_share_percent'], 2) }}%: INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}</p>
+            @endif
+        </section>
+    @endif
     @if($children->isNotEmpty())
         <section class="titles"><h2>Season & episode prices</h2><ul>
             @foreach($children as $child)
-                <li><a href="{{ $child['url'] }}">{{ ucfirst($child['type']) }} · {{ $child['title'] }}</a><span>INR {{ number_format($child['price'], 2) }}</span></li>
+                <li><div class="child-info"><a href="{{ $child['url'] }}">{{ ucfirst($child['type']) }} · {{ $child['title'] }}</a><small>Base INR {{ number_format($child['price_breakdown']['base_amount'], 2) }} · GST {{ $child['price_breakdown']['gst_enabled'] ? 'INR '.number_format($child['price_breakdown']['gst_amount'], 2).' ('.number_format($child['price_breakdown']['gst_percent'], 2).'%)' : 'off' }} · Platform fee {{ $child['price_breakdown']['platform_fee_enabled'] ? 'INR '.number_format($child['price_breakdown']['platform_fee_amount'], 2) : 'off' }} @if($child['price_breakdown']['share_enabled']) · Zo Stream {{ number_format($child['price_breakdown']['zostream_share_percent'], 2) }}% / Owner {{ number_format($child['price_breakdown']['content_owner_share_percent'], 2) }}%@endif · A zawng zawng INR {{ number_format($child['price_breakdown']['total_collect_amount'], 2) }}</small></div><span class="child-price">INR {{ number_format($child['price'], 2) }}</span></li>
             @endforeach
         </ul></section>
     @endif

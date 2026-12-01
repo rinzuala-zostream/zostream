@@ -108,6 +108,7 @@ class PpvPricingService
             'discounted_base_amount' => $base,
             'gst_enabled' => (bool) ($item->ppv_gst_enabled ?? false),
             'gst_amount' => $gst,
+            'gst_percent' => $base > 0 ? round(($gst / $base) * 100, 2) : 0.0,
             'platform_fee_enabled' => (bool) ($item->ppv_platform_fee_enabled ?? false),
             'platform_fee_amount' => $platformFee,
             'total_collect_amount' => round($base + $gst + $platformFee, 2),
