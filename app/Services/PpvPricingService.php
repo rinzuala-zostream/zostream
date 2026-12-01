@@ -7,10 +7,35 @@ use App\Models\New\Episode;
 use App\Models\New\PlanFeature;
 use App\Models\New\Season;
 use App\Models\New\Subscription;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
 
 class PpvPricingService
 {
+    public function assertValidShareSettings(array $settings, ?Model $existing = null): void
+    {
+        $enabled = array_key_exists('ppv_share_enabled', $settings)
+            ? filter_var($settings['ppv_share_enabled'], FILTER_VALIDATE_BOOLEAN)
+            : (bool) ($existing?->ppv_share_enabled ?? false);
+        if (! $enabled) {
+            return;
+        }
+
+        $zoPercent = array_key_exists('ppv_zostream_share_percent', $settings)
+            ? $settings['ppv_zostream_share_percent']
+            : $existing?->ppv_zostream_share_percent;
+        $ownerPercent = array_key_exists('ppv_owner_share_percent', $settings)
+            ? $settings['ppv_owner_share_percent']
+            : $existing?->ppv_owner_share_percent;
+
+        if (! is_numeric($zoPercent) || ! is_numeric($ownerPercent)
+            || abs((float) $zoPercent + (float) $ownerPercent - 100.0) > 0.01) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'ppv_share_enabled' => 'Zo Stream and content owner share percentages must total 100%.',
+            ]);
+        }
+    }
+
     public function discountForSubscription(
         ?string $subscriptionId,
         ?string $userId,
@@ -39,12 +64,13 @@ class PpvPricingService
     /** Return the submitted price only when it matches a price this user may pay. */
     public function validatePurchaseAmount(string $userId, string $contentId, $submittedAmount): ?float
     {
-        $baseAmount = $this->publishedPpvAmount($contentId);
-        if ($baseAmount === null || ! is_numeric($submittedAmount)) {
+        $item = $this->publishedPpvItem($contentId);
+        if (! $item || ! is_numeric($submittedAmount)) {
             return null;
         }
 
-        $allowedAmounts = [$this->discountedAmount($baseAmount, 0.0)];
+        $baseAmount = $this->baseAmount($item);
+        $allowedAmounts = [$this->totalFor($item, $this->discountedAmount($baseAmount, 0.0))];
         $planIds = Subscription::query()
             ->where('user_id', $userId)
             ->currentlyActive()
@@ -55,7 +81,7 @@ class PpvPricingService
             ->all();
 
         foreach ($this->discountsForPlans($planIds) as $discountPercent) {
-            $allowedAmounts[] = $this->discountedAmount($baseAmount, $discountPercent);
+            $allowedAmounts[] = $this->totalFor($item, $this->discountedAmount($baseAmount, $discountPercent));
         }
 
         $submitted = round((float) $submittedAmount, 2);
@@ -68,7 +94,43 @@ class PpvPricingService
         return null;
     }
 
-    private function publishedPpvAmount(string $contentId): ?float
+    public function priceBreakdown(Model $item, float $discountedBaseAmount): array
+    {
+        $base = round(max($discountedBaseAmount, 0), 2);
+        $gst = (bool) ($item->ppv_gst_enabled ?? false) ? round((float) ($item->ppv_gst_amount ?? 0), 2) : 0.0;
+        $platformFee = (bool) ($item->ppv_platform_fee_enabled ?? false) ? round((float) ($item->ppv_platform_fee_amount ?? 0), 2) : 0.0;
+        $shareEnabled = (bool) ($item->ppv_share_enabled ?? false);
+        $zoPercent = $shareEnabled ? min(100, max(0, (float) ($item->ppv_zostream_share_percent ?? 0))) : 0.0;
+        $ownerPercent = $shareEnabled ? min(100, max(0, (float) ($item->ppv_owner_share_percent ?? 0))) : 0.0;
+
+        return [
+            'base_amount' => $base,
+            'discounted_base_amount' => $base,
+            'gst_enabled' => (bool) ($item->ppv_gst_enabled ?? false),
+            'gst_amount' => $gst,
+            'platform_fee_enabled' => (bool) ($item->ppv_platform_fee_enabled ?? false),
+            'platform_fee_amount' => $platformFee,
+            'total_collect_amount' => round($base + $gst + $platformFee, 2),
+            'share_enabled' => $shareEnabled,
+            'zostream_share_percent' => $zoPercent,
+            'zostream_share_amount' => round($base * $zoPercent / 100, 2),
+            'content_owner_share_percent' => $ownerPercent,
+            'content_owner_share_amount' => round($base * $ownerPercent / 100, 2),
+            'share_basis_amount' => $base,
+        ];
+    }
+
+    private function totalFor(Model $item, float $discountedBase): float
+    {
+        return (float) $this->priceBreakdown($item, $discountedBase)['total_collect_amount'];
+    }
+
+    private function baseAmount(Model $item): float
+    {
+        return max(0.0, (float) ($item instanceof MovieModel ? $item->ppv_amount : $item->amount));
+    }
+
+    private function publishedPpvItem(string $contentId): ?Model
     {
         $movie = MovieModel::query()
             ->where('id', $contentId)
@@ -77,7 +139,7 @@ class PpvPricingService
             ->where('isPayPerView', 1)
             ->first();
         if ($movie) {
-            return max(0.0, (float) ($movie->ppv_amount ?? 0));
+            return $movie;
         }
 
         $episode = Episode::query()
@@ -87,7 +149,7 @@ class PpvPricingService
             ->where('isPayPerView', true)
             ->first();
         if ($episode) {
-            return max(0.0, (float) ($episode->amount ?? 0));
+            return $episode;
         }
 
         $season = Season::query()
@@ -102,7 +164,7 @@ class PpvPricingService
             && $season->movie->status === 'Published'
             && (bool) $season->movie->isEnable
         ) {
-            return max(0.0, (float) ($season->amount ?? 0));
+            return $season;
         }
 
         return null;

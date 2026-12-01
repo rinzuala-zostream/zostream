@@ -70,6 +70,13 @@ class EpisodeController extends Controller
                 'episode_number' => 'required|integer',
                 'isPayPerView' => 'nullable|boolean',
                 'amount' => 'nullable|numeric|min:0',
+                'ppv_gst_enabled' => 'nullable|boolean',
+                'ppv_gst_amount' => 'nullable|numeric|min:0',
+                'ppv_platform_fee_enabled' => 'nullable|boolean',
+                'ppv_platform_fee_amount' => 'nullable|numeric|min:0',
+                'ppv_share_enabled' => 'nullable|boolean',
+                'ppv_zostream_share_percent' => 'nullable|numeric|min:0|max:100',
+                'ppv_owner_share_percent' => 'nullable|numeric|min:0|max:100',
                 'isPremium' => 'nullable|boolean',
                 'title' => 'nullable|string',
                 'description' => 'nullable|string',
@@ -88,6 +95,7 @@ class EpisodeController extends Controller
                 'notification' => 'nullable|boolean',
                 'refresh_latest' => 'nullable|boolean',
             ]);
+            app(\App\Services\PpvPricingService::class)->assertValidShareSettings($validated);
 
             $episodeId = (string) Str::uuid();
             $thumbnail = $this->uploadEpisodeThumbnailImage($request)
@@ -97,6 +105,13 @@ class EpisodeController extends Controller
             $episode = Episode::create([
                 'id' => $episodeId,
                 'amount' => $validated['amount'] ?? 0,
+                'ppv_gst_enabled' => $validated['ppv_gst_enabled'] ?? false,
+                'ppv_gst_amount' => $validated['ppv_gst_amount'] ?? 0,
+                'ppv_platform_fee_enabled' => $validated['ppv_platform_fee_enabled'] ?? false,
+                'ppv_platform_fee_amount' => $validated['ppv_platform_fee_amount'] ?? 0,
+                'ppv_share_enabled' => $validated['ppv_share_enabled'] ?? false,
+                'ppv_zostream_share_percent' => $validated['ppv_zostream_share_percent'] ?? null,
+                'ppv_owner_share_percent' => $validated['ppv_owner_share_percent'] ?? null,
                 'isPayPerView' => $validated['isPayPerView'] ?? false,
                 'isPremium' => $validated['isPremium'] ?? false,
                 'season_id' => $validated['season_id'],
@@ -209,6 +224,13 @@ class EpisodeController extends Controller
                 'season_id' => 'nullable|string|exists:seasons,id',
                 'isPayPerView' => 'nullable|boolean',
                 'amount' => 'nullable|numeric|min:0',
+                'ppv_gst_enabled' => 'nullable|boolean',
+                'ppv_gst_amount' => 'nullable|numeric|min:0',
+                'ppv_platform_fee_enabled' => 'nullable|boolean',
+                'ppv_platform_fee_amount' => 'nullable|numeric|min:0',
+                'ppv_share_enabled' => 'nullable|boolean',
+                'ppv_zostream_share_percent' => 'nullable|numeric|min:0|max:100',
+                'ppv_owner_share_percent' => 'nullable|numeric|min:0|max:100',
                 'episode_number' => 'nullable|integer',
                 'title' => 'nullable|string',
                 'description' => 'nullable|string',
@@ -227,6 +249,7 @@ class EpisodeController extends Controller
                 'notification' => 'nullable|boolean',
                 'refresh_latest' => 'nullable|boolean',
             ]);
+            app(\App\Services\PpvPricingService::class)->assertValidShareSettings($validated, $episode);
 
             $videoUrl = $validated['url'] ?? $validated['dash_url'] ?? null;
             $episodeData = $validated;

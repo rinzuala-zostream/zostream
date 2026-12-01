@@ -9,6 +9,7 @@ use App\Models\New\Episode;
 use App\Models\New\PaymentHistory;
 use App\Models\New\Season;
 use App\Models\PPVPaymentModel;
+use App\Services\PpvPricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\Request;
@@ -22,13 +23,13 @@ class AdminPpvController extends Controller
         $legacySuccessful = $this->legacyPpvPayments();
 
         $availableMovies = MovieModel::query()->where('isPayPerView', true)
-            ->orderByDesc('num')->get(['num', 'title', 'poster', 'ppv_amount']);
+            ->orderByDesc('num')->get(['num', 'title', 'poster', 'ppv_amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']);
         $availableSeasons = Season::query()->where(function ($query): void {
             $query->where('isPayPerView', true)->orWhereHas('episodes', fn ($episodes) => $episodes->where('isPayPerView', true));
-        })->orderByDesc('num')->get(['num', 'id', 'movie_id', 'season_number', 'title', 'poster', 'amount', 'isPayPerView']);
+        })->orderByDesc('num')->get(['num', 'id', 'movie_id', 'season_number', 'title', 'poster', 'amount', 'isPayPerView', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']);
         $availableEpisodes = Episode::query()->where('isPayPerView', true)
             ->with('season:id,movie_id,season_number,title')
-            ->orderByDesc('num')->get(['num', 'id', 'season_id', 'episode_number', 'title', 'thumbnail', 'amount']);
+            ->orderByDesc('num')->get(['num', 'id', 'season_id', 'episode_number', 'title', 'thumbnail', 'amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent']);
         $availableSeasons->each(function (Season $season) use ($availableEpisodes): void {
             $season->setAttribute('ppv_episode_count', $availableEpisodes->where('season_id', $season->id)->count());
         });
@@ -163,9 +164,34 @@ class AdminPpvController extends Controller
             $item->setAttribute('ppv_episode_count', $item->seasons->sum(fn (Season $season) => $season->episodes->count()));
         }
 
+        $baseAmount = match ($type) {
+            'movie' => (float) ($item->ppv_amount ?? 0),
+            'season', 'episode' => (float) ($item->amount ?? 0),
+            default => 0.0,
+        };
+        $pricing = app(PpvPricingService::class);
+        $priceBreakdown = in_array($type, ['movie', 'season', 'episode'], true)
+            ? $pricing->priceBreakdown($item, $baseAmount)
+            : null;
+        if ($type === 'parent') {
+            $item->seasons->each(function (Season $season) use ($pricing): void {
+                $season->setAttribute('price_breakdown', $season->isPayPerView
+                    ? $pricing->priceBreakdown($season, (float) ($season->amount ?? 0))
+                    : null);
+                $season->episodes->each(function (Episode $episode) use ($pricing): void {
+                    $episode->setAttribute('price_breakdown', $pricing->priceBreakdown($episode, (float) ($episode->amount ?? 0)));
+                });
+            });
+        } elseif ($type === 'season') {
+            $item->episodes->each(function (Episode $episode) use ($pricing): void {
+                $episode->setAttribute('price_breakdown', $pricing->priceBreakdown($episode, (float) ($episode->amount ?? 0)));
+            });
+        }
+
         return response()->json(['status' => 'success', 'data' => [
             'type' => $type,
             'item' => $item,
+            'price_breakdown' => $priceBreakdown,
             'purchase_content_ids' => collect($purchaseIds)->filter()->unique()->values(),
         ]]);
     }

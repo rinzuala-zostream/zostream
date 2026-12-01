@@ -270,6 +270,7 @@ class MovieController extends Controller
         try {
             $validated = $request->validate($this->movieRules($request, true));
             $movieData = $this->prepareMovieData($request, $validated);
+            app(PpvPricingService::class)->assertValidShareSettings($movieData);
             $movieData['id'] = Str::random(10);
             $movieData['create_date'] = !empty($movieData['create_date'])
                 ? Carbon::parse($movieData['create_date'])->toDateString()
@@ -347,6 +348,7 @@ class MovieController extends Controller
 
             $validated = $request->validate($this->movieRules($request));
             $movieData = $this->prepareMovieData($request, $validated);
+            app(PpvPricingService::class)->assertValidShareSettings($movieData, $movie);
 
             $sourceChanged = false;
             foreach (['dash_url', 'url'] as $field) {
@@ -629,6 +631,13 @@ class MovieController extends Controller
             'status' => 'nullable|string|in:Published,Draft,Scheduled',
             'create_date' => 'nullable|string',
             'ppv_amount' => 'nullable|numeric|min:0',
+            'ppv_gst_enabled' => 'nullable|boolean',
+            'ppv_gst_amount' => 'nullable|numeric|min:0',
+            'ppv_platform_fee_enabled' => 'nullable|boolean',
+            'ppv_platform_fee_amount' => 'nullable|numeric|min:0',
+            'ppv_share_enabled' => 'nullable|boolean',
+            'ppv_zostream_share_percent' => 'nullable|numeric|min:0|max:100',
+            'ppv_owner_share_percent' => 'nullable|numeric|min:0|max:100',
             'isProtected' => 'nullable|boolean',
             'isBollywood' => 'nullable|boolean',
             'isCompleted' => 'nullable|boolean',
@@ -1139,7 +1148,7 @@ class MovieController extends Controller
                 'type' => 'movie',
                 'payment_movie_id' => $movie->id,
                 'payment_options' => [
-                    'movie' => $this->makePpvPaymentOption($movie->id, $movie->ppv_amount ?? 0, $discountPercent),
+                    'movie' => $this->makePpvPaymentOption($movie->id, $movie->ppv_amount ?? 0, $discountPercent, $movie),
                 ],
                 'movie_id' => $movie->id,
                 'movie_num' => $movie->num,
@@ -1149,7 +1158,11 @@ class MovieController extends Controller
                 'ppv_amount' => $movie->ppv_amount ?? 0,
                 'discount_percent' => $discountPercent,
                 'discount_amount' => $this->calculatePpvDiscountAmount($movie->ppv_amount ?? 0, $discountPercent),
-                'final_ppv_price' => $this->calculateFinalPpvPrice($movie->ppv_amount ?? 0, $discountPercent),
+                'final_ppv_price' => $this->totalPpvPrice($movie, $movie->ppv_amount ?? 0, $discountPercent),
+                'price_breakdown' => app(PpvPricingService::class)->priceBreakdown(
+                    $movie,
+                    $this->calculateFinalPpvPrice($movie->ppv_amount ?? 0, $discountPercent)
+                ),
             ]
         ]);
     }
@@ -1174,7 +1187,7 @@ class MovieController extends Controller
                 'type' => 'episode',
                 'payment_movie_id' => $episode->id,
                 'payment_options' => [
-                    'episode' => $this->makePpvPaymentOption($episode->id, $episode->amount ?? 0, $discountPercent),
+                    'episode' => $this->makePpvPaymentOption($episode->id, $episode->amount ?? 0, $discountPercent, $episode),
                     'season' => ($episode->season && (bool) $episode->season->isPayPerView)
                         ? $this->makeSeasonPpvPaymentOption($episode->season, $discountPercent)
                         : null,
@@ -1189,7 +1202,11 @@ class MovieController extends Controller
                 'ppv_amount' => $episode->amount ?? 0,
                 'discount_percent' => $discountPercent,
                 'discount_amount' => $this->calculatePpvDiscountAmount($episode->amount ?? 0, $discountPercent),
-                'final_ppv_price' => $this->calculateFinalPpvPrice($episode->amount ?? 0, $discountPercent),
+                'final_ppv_price' => $this->totalPpvPrice($episode, $episode->amount ?? 0, $discountPercent),
+                'price_breakdown' => app(PpvPricingService::class)->priceBreakdown(
+                    $episode,
+                    $this->calculateFinalPpvPrice($episode->amount ?? 0, $discountPercent)
+                ),
                 'season' => $episode->season ? [
                     'id' => $episode->season->id,
                     'movie_id' => $episode->season->movie_id,
@@ -1197,6 +1214,13 @@ class MovieController extends Controller
                     'poster' => $episode->season->poster,
                     'isPayPerView' => (bool) $episode->season->isPayPerView,
                     'ppv_amount' => $episode->season->amount ?? 0,
+                    'ppv_gst_enabled' => (bool) $episode->season->ppv_gst_enabled,
+                    'ppv_gst_amount' => (float) $episode->season->ppv_gst_amount,
+                    'ppv_platform_fee_enabled' => (bool) $episode->season->ppv_platform_fee_enabled,
+                    'ppv_platform_fee_amount' => (float) $episode->season->ppv_platform_fee_amount,
+                    'ppv_share_enabled' => (bool) $episode->season->ppv_share_enabled,
+                    'ppv_zostream_share_percent' => $episode->season->ppv_zostream_share_percent,
+                    'ppv_owner_share_percent' => $episode->season->ppv_owner_share_percent,
                 ] : null,
             ]
         ]);
@@ -1210,8 +1234,8 @@ class MovieController extends Controller
         $episodeTotalAmount = (float) $ppvEpisodes->sum(fn($episode) => (float) ($episode->amount ?? 0));
         $seasonAmount = (float) ($season->amount ?? 0);
 
-        $option = $this->makePpvPaymentOption($season->id, $seasonAmount, $discountPercent);
-        $episodesFinalPrice = $this->calculateFinalPpvPrice($episodeTotalAmount, $discountPercent);
+        $option = $this->makePpvPaymentOption($season->id, $seasonAmount, $discountPercent, $season);
+        $episodesFinalPrice = (float) $ppvEpisodes->sum(fn ($episode) => $this->totalPpvPrice($episode, $episode->amount ?? 0, $discountPercent));
 
         return array_merge($option, [
             'ppv_episode_count' => $ppvEpisodes->count(),
@@ -1236,17 +1260,28 @@ class MovieController extends Controller
         );
     }
 
-    private function makePpvPaymentOption(string $paymentMovieId, $amount, float $discountPercent): array
+    private function makePpvPaymentOption(string $paymentMovieId, $amount, float $discountPercent, ?\Illuminate\Database\Eloquent\Model $item = null): array
     {
         $amount = (float) $amount;
+        $discountedAmount = $this->calculateFinalPpvPrice($amount, $discountPercent);
+        $breakdown = $item
+            ? app(PpvPricingService::class)->priceBreakdown($item, $discountedAmount)
+            : ['total_collect_amount' => $discountedAmount];
 
         return [
             'payment_movie_id' => $paymentMovieId,
             'ppv_amount' => round($amount, 2),
             'discount_percent' => round($discountPercent, 2),
             'discount_amount' => $this->calculatePpvDiscountAmount($amount, $discountPercent),
-            'final_ppv_price' => $this->calculateFinalPpvPrice($amount, $discountPercent),
+            'final_ppv_price' => (float) $breakdown['total_collect_amount'],
+            'price_breakdown' => $breakdown,
         ];
+    }
+
+    private function totalPpvPrice($item, $amount, float $discountPercent): float
+    {
+        $discountedAmount = $this->calculateFinalPpvPrice($amount, $discountPercent);
+        return (float) app(PpvPricingService::class)->priceBreakdown($item, $discountedAmount)['total_collect_amount'];
     }
 
     private function calculatePpvDiscountAmount($amount, float $discountPercent): float

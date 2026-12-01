@@ -5,7 +5,9 @@ namespace App\Http\Controllers\New;
 use App\Http\Controllers\Controller;
 use App\Models\New\Season;
 use App\Models\MovieModel;
+use App\Services\PpvPricingService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
 
@@ -132,6 +134,13 @@ class SeasonController extends Controller
                 'movie_id' => 'required|integer',
                 'isPayPerView' => 'nullable|boolean',
                 'amount' => 'nullable|numeric|min:0',
+                'ppv_gst_enabled' => 'nullable|boolean',
+                'ppv_gst_amount' => 'nullable|numeric|min:0',
+                'ppv_platform_fee_enabled' => 'nullable|boolean',
+                'ppv_platform_fee_amount' => 'nullable|numeric|min:0',
+                'ppv_share_enabled' => 'nullable|boolean',
+                'ppv_zostream_share_percent' => 'nullable|numeric|min:0|max:100',
+                'ppv_owner_share_percent' => 'nullable|numeric|min:0|max:100',
                 'season_number' => 'required|integer',
                 'title' => 'nullable|string',
                 'description' => 'nullable|string',
@@ -139,12 +148,20 @@ class SeasonController extends Controller
                 'release_date' => 'nullable|date',
                 'status' => 'nullable|string|in:Draft,Published,Scheduled'
             ]);
+            app(PpvPricingService::class)->assertValidShareSettings($validated);
 
             $season = Season::create([
                 'id' => (string) Str::uuid(),
                 'movie_id' => $validated['movie_id'],
                 'isPayPerView' => $validated['isPayPerView'] ?? false,
                 'amount' => $validated['amount'] ?? 0,
+                'ppv_gst_enabled' => $validated['ppv_gst_enabled'] ?? false,
+                'ppv_gst_amount' => $validated['ppv_gst_amount'] ?? 0,
+                'ppv_platform_fee_enabled' => $validated['ppv_platform_fee_enabled'] ?? false,
+                'ppv_platform_fee_amount' => $validated['ppv_platform_fee_amount'] ?? 0,
+                'ppv_share_enabled' => $validated['ppv_share_enabled'] ?? false,
+                'ppv_zostream_share_percent' => $validated['ppv_zostream_share_percent'] ?? null,
+                'ppv_owner_share_percent' => $validated['ppv_owner_share_percent'] ?? null,
                 'season_number' => $validated['season_number'],
                 'title' => $validated['title'] ?? null,
                 'description' => $validated['description'] ?? null,
@@ -232,22 +249,38 @@ class SeasonController extends Controller
                 ], 404);
             }
 
-            $season->update($request->only([
-                'season_number',
-                'amount',
-                'title',
-                'isPayPerView',
-                'description',
-                'poster',
-                'release_date',
-                'status'
-            ]));
+            $validated = $request->validate([
+                'season_number' => 'sometimes|required|integer',
+                'amount' => 'sometimes|nullable|numeric|min:0',
+                'title' => 'sometimes|nullable|string',
+                'isPayPerView' => 'sometimes|nullable|boolean',
+                'description' => 'sometimes|nullable|string',
+                'poster' => 'sometimes|nullable|string',
+                'release_date' => 'sometimes|nullable|date',
+                'status' => 'sometimes|nullable|string|in:Draft,Published,Scheduled',
+                'ppv_gst_enabled' => 'sometimes|nullable|boolean',
+                'ppv_gst_amount' => 'sometimes|nullable|numeric|min:0',
+                'ppv_platform_fee_enabled' => 'sometimes|nullable|boolean',
+                'ppv_platform_fee_amount' => 'sometimes|nullable|numeric|min:0',
+                'ppv_share_enabled' => 'sometimes|nullable|boolean',
+                'ppv_zostream_share_percent' => 'sometimes|nullable|numeric|min:0|max:100',
+                'ppv_owner_share_percent' => 'sometimes|nullable|numeric|min:0|max:100',
+            ]);
+            app(PpvPricingService::class)->assertValidShareSettings($validated, $season);
+
+            $season->update($validated);
 
             return response()->json([
                 'status' => 'success',
                 'data' => $season
             ]);
 
+        } catch (ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Exception $e) {
 
             Log::error('Season update error: ' . $e->getMessage());

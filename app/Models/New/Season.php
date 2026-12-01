@@ -17,6 +17,9 @@ class Season extends Model
         'movie_id',
         'isPayPerView',
         'amount',
+        'ppv_gst_enabled', 'ppv_gst_amount',
+        'ppv_platform_fee_enabled', 'ppv_platform_fee_amount',
+        'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent',
         'season_number',
         'title',
         'description',
@@ -27,6 +30,13 @@ class Season extends Model
 
     protected $casts = [
         'amount' => 'decimal:2',
+        'ppv_gst_enabled' => 'boolean',
+        'ppv_gst_amount' => 'decimal:2',
+        'ppv_platform_fee_enabled' => 'boolean',
+        'ppv_platform_fee_amount' => 'decimal:2',
+        'ppv_share_enabled' => 'boolean',
+        'ppv_zostream_share_percent' => 'decimal:2',
+        'ppv_owner_share_percent' => 'decimal:2',
         'season_number' => 'integer',
         'release_date' => 'date:Y-m-d',
         'isPayPerView' => 'boolean'

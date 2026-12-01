@@ -92,6 +92,9 @@ function init() {
 function toggleSection(sectionId) {
     sectionState[sectionId] = !sectionState[sectionId];
 }
+function fieldVisible(field) {
+    return !field.visibleWhen || Boolean(model[field.visibleWhen]);
+}
 function selectedValues(field) {
     return String(model[field.name] || '').split(',').map(value => value.trim()).filter(Boolean);
 }
@@ -147,7 +150,7 @@ async function load() {
         if (kind === 'movies') Object.assign(record, linkData.links || {});
         currentRecord.value = record; fill(record);
         if (editingSubscription.value) selectedDeviceType.value = record.plan?.device_type || '';
-        if (kind === 'seasons') seasonEpisodes.value = (record.episodes || []).map(episode => ({ id: episode.id, title: episode.title || `Episode ${episode.episode_number}`, isPayPerView: Boolean(episode.isPayPerView), amount: Number(episode.amount || 0) }));
+        if (kind === 'seasons') seasonEpisodes.value = (record.episodes || []).map(episode => ({ id: episode.id, title: episode.title || `Episode ${episode.episode_number}`, isPayPerView: Boolean(episode.isPayPerView), amount: Number(episode.amount || 0), ppv_gst_enabled: Boolean(episode.ppv_gst_enabled), ppv_gst_amount: Number(episode.ppv_gst_amount || 0), ppv_platform_fee_enabled: Boolean(episode.ppv_platform_fee_enabled), ppv_platform_fee_amount: Number(episode.ppv_platform_fee_amount || 0), ppv_share_enabled: Boolean(episode.ppv_share_enabled), ppv_zostream_share_percent: Number(episode.ppv_zostream_share_percent || 0), ppv_owner_share_percent: Number(episode.ppv_owner_share_percent || 0) }));
         if (kind === 'legal') legalSections.value = record.sections?.length ? record.sections.map(section => ({ ...section })) : [{ heading: '', body: '' }];
         if (kind === 'plans') {
             existingFeatures.value = valueData(featureResponse).features || record.features || [];
@@ -309,6 +312,11 @@ async function save() {
     if (saving.value || !editorReady.value) return;
     saving.value = true; error.value = ''; notice.value = '';
     try {
+        if (key.value === 'seasons' && editing.value && model.isPayPerView) {
+            const invalidEpisode = seasonEpisodes.value.find(episode => episode.isPayPerView && episode.ppv_share_enabled
+                && Math.abs(Number(episode.ppv_zostream_share_percent || 0) + Number(episode.ppv_owner_share_percent || 0) - 100) > 0.01);
+            if (invalidEpisode) throw new Error(`${invalidEpisode.title}: Zo Stream and content owner share percentages must total 100%.`);
+        }
         if (key.value === 'legal') model.sections = JSON.stringify(legalSections.value);
         const payload = normalizeForSubmit(key.value, model);
         if (editingSubscription.value) {
@@ -325,6 +333,13 @@ async function save() {
         }
         if (key.value === 'legal' && (!payload.sections?.length || payload.sections.some(section => !section.heading?.trim() || !section.body?.trim()))) throw new Error('Every legal section needs a heading and content.');
         if (payload.start_at && payload.end_at && new Date(payload.end_at) < new Date(payload.start_at)) throw new Error('End date cannot be earlier than start date.');
+        if (['movies', 'seasons', 'episodes'].includes(key.value) && payload.isPayPerView && payload.ppv_share_enabled) {
+            const zoShare = Number(payload.ppv_zostream_share_percent);
+            const ownerShare = Number(payload.ppv_owner_share_percent);
+            if (!Number.isFinite(zoShare) || !Number.isFinite(ownerShare) || Math.abs(zoShare + ownerShare - 100) > 0.01) {
+                throw new Error('Zo Stream and content owner share percentages must total 100%.');
+            }
+        }
         let planFeatures = []; let discount = 0;
         if (key.value === 'plans') { planFeatures = payload.features || []; discount = payload.ppv_discount; delete payload.features; delete payload.ppv_discount; }
         const pollOptions = key.value === 'polls' ? payload.options || [] : [];
@@ -355,9 +370,19 @@ async function save() {
             const changed = seasonEpisodes.value.filter(episode => {
                 const original = originalEpisodes.get(String(episode.id));
                 return !original || Boolean(original.isPayPerView) !== episode.isPayPerView
-                    || (episode.isPayPerView && Number(original.amount || 0) !== Number(episode.amount || 0));
+                    || (episode.isPayPerView && ['amount', 'ppv_gst_enabled', 'ppv_gst_amount', 'ppv_platform_fee_enabled', 'ppv_platform_fee_amount', 'ppv_share_enabled', 'ppv_zostream_share_percent', 'ppv_owner_share_percent'].some(field => String(original[field] ?? '') !== String(episode[field] ?? '')));
             });
-            await runRequestBatch(changed.map(episode => () => api(`/admin/catalog/episodes/${episode.id}`, { method: 'PUT', body: { isPayPerView: episode.isPayPerView, amount: episode.isPayPerView ? Number(episode.amount || 0) : 0 } })));
+            await runRequestBatch(changed.map(episode => () => api(`/admin/catalog/episodes/${episode.id}`, { method: 'PUT', body: {
+                isPayPerView: episode.isPayPerView,
+                amount: episode.isPayPerView ? Number(episode.amount || 0) : 0,
+                ppv_gst_enabled: episode.isPayPerView && episode.ppv_gst_enabled,
+                ppv_gst_amount: episode.isPayPerView && episode.ppv_gst_enabled ? Number(episode.ppv_gst_amount || 0) : 0,
+                ppv_platform_fee_enabled: episode.isPayPerView && episode.ppv_platform_fee_enabled,
+                ppv_platform_fee_amount: episode.isPayPerView && episode.ppv_platform_fee_enabled ? Number(episode.ppv_platform_fee_amount || 0) : 0,
+                ppv_share_enabled: episode.isPayPerView && episode.ppv_share_enabled,
+                ppv_zostream_share_percent: episode.isPayPerView && episode.ppv_share_enabled ? Number(episode.ppv_zostream_share_percent || 0) : null,
+                ppv_owner_share_percent: episode.isPayPerView && episode.ppv_share_enabled ? Number(episode.ppv_owner_share_percent || 0) : null,
+            } })));
         }
         if (key.value === 'plans') await syncPlanFeatures(id, planFeatures, discount);
         if (key.value === 'polls' && editing.value) await syncPollOptions(id, pollOptions);
@@ -415,7 +440,7 @@ onMounted(load);
                         <span><small>{{ section.fields.length }} fields</small><b>{{ section.label }}</b></span><i>⌄</i>
                     </button>
                     <div v-show="sectionState[section.id]" class="admin-form-grid admin-section-grid">
-                        <div v-for="field in section.fields" :key="field.name" class="admin-field" :class="{wide:field.wide,check:field.type==='checkbox'}">
+                        <div v-for="field in section.fields" v-show="fieldVisible(field)" :key="field.name" class="admin-field" :class="{wide:field.wide,check:field.type==='checkbox'}">
                             <label v-if="field.type==='checkbox'" class="admin-check-field"><input v-model="model[field.name]" type="checkbox"><span>{{field.label}}<small v-if="field.help">{{ field.help }}</small></span></label>
                             <template v-else><span>{{field.label}} <b v-if="field.required">*</b></span>
                                 <textarea v-if="field.type==='textarea'" v-model="model[field.name]" :required="field.required" :placeholder="field.placeholder" />
@@ -436,7 +461,7 @@ onMounted(load);
                 </section>
             </div>
             <div v-else class="admin-form-grid">
-                <label v-for="field in visibleFields" :key="field.name" :class="{wide:field.wide,check:field.type==='checkbox'}">
+                <label v-for="field in visibleFields" v-show="fieldVisible(field)" :key="field.name" :class="{wide:field.wide,check:field.type==='checkbox'}">
                     <template v-if="field.type==='checkbox'"><input v-model="model[field.name]" type="checkbox"><span>{{field.label}}<small v-if="field.help">{{ field.help }}</small></span></template>
                     <template v-else><span>{{field.label}} <b v-if="field.required">*</b></span>
                         <textarea v-if="['textarea','lines','json'].includes(field.type)" v-model="model[field.name]" :required="field.required" :placeholder="field.type==='lines'?'First item\nSecond item':field.placeholder" />
@@ -483,7 +508,15 @@ onMounted(load);
                     <div class="admin-episode-ppv-grid">
                         <article v-for="episode in seasonEpisodes" :key="episode.id" class="admin-episode-ppv-card" :class="{selected:episode.isPayPerView}">
                             <label class="admin-modern-check"><input v-model="episode.isPayPerView" type="checkbox" @change="splitSeasonAmount"><span><b>{{ episode.title }}</b><small>{{ episode.isPayPerView ? 'Pay per view enabled' : 'Included with season' }}</small></span></label>
-                            <label class="admin-amount-field"><span>PPV amount</span><input v-model.number="episode.amount" type="number" step="any" min="0" :disabled="!episode.isPayPerView"></label>
+                            <label class="admin-amount-field"><span>PPV base amount</span><input v-model.number="episode.amount" type="number" step="any" min="0" :disabled="!episode.isPayPerView"></label>
+                            <div v-if="episode.isPayPerView" class="admin-episode-ppv-options">
+                                <label><input v-model="episode.ppv_gst_enabled" type="checkbox"><span>Add GST</span></label>
+                                <label v-if="episode.ppv_gst_enabled" class="admin-amount-field"><span>GST amount</span><input v-model.number="episode.ppv_gst_amount" type="number" step="0.01" min="0"></label>
+                                <label><input v-model="episode.ppv_platform_fee_enabled" type="checkbox"><span>Add platform fee</span></label>
+                                <label v-if="episode.ppv_platform_fee_enabled" class="admin-amount-field"><span>Platform fee amount</span><input v-model.number="episode.ppv_platform_fee_amount" type="number" step="0.01" min="0"></label>
+                                <label><input v-model="episode.ppv_share_enabled" type="checkbox"><span>Set revenue share</span></label>
+                                <div v-if="episode.ppv_share_enabled" class="admin-episode-ppv-share"><label class="admin-amount-field"><span>Zo Stream (%)</span><input v-model.number="episode.ppv_zostream_share_percent" type="number" step="0.01" min="0" max="100"></label><label class="admin-amount-field"><span>Content owner (%)</span><input v-model.number="episode.ppv_owner_share_percent" type="number" step="0.01" min="0" max="100"></label><small>Shares must total 100%. GST and platform fee are excluded.</small></div>
+                            </div>
                         </article>
                     </div>
                     <footer><span>{{ error || 'Percentage and episode selection recalculate prices automatically.' }}</span><button type="button" class="admin-secondary" :disabled="saving" @click="episodePpvOpen = false">Close</button></footer>
