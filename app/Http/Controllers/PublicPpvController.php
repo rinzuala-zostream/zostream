@@ -67,7 +67,7 @@ class PublicPpvController extends Controller
             'month' => $updatedAt->copy()->startOfMonth(),
             default => null,
         };
-        $summary = ['purchases' => 0, 'refunds' => 0, 'cancelled' => 0, 'currencies' => []];
+        $summary = ['purchases' => 0, 'refunds' => 0, 'cancelled' => 0, 'currencies' => [], 'currency_counts' => []];
         foreach ([
             [PaymentHistory::query()->where('app_payment_type', 'ppv'), 'n_payment_histories', 'status', 'amount', 'payment_date'],
             [PPVPaymentModel::query(), 'ppv_payment', 'payment_status', 'amount_paid', 'purchase_date'],
@@ -84,6 +84,7 @@ class PublicPpvController extends Controller
                 if (in_array($row->payment_status, ['success', 'captured', 'completed'], true)) {
                     $summary['purchases'] += (int) $row->purchases;
                     $summary['currencies'][$row->currency_code] = ($summary['currencies'][$row->currency_code] ?? 0) + (float) $row->revenue;
+                    $summary['currency_counts'][$row->currency_code] = ($summary['currency_counts'][$row->currency_code] ?? 0) + (int) $row->purchases;
                 } elseif (in_array($row->payment_status, ['refund', 'refunded'], true)) {
                     $summary['refunds'] += (int) $row->purchases;
                 } elseif (in_array($row->payment_status, ['cancelled', 'canceled'], true)) {
@@ -92,11 +93,37 @@ class PublicPpvController extends Controller
             }
         }
 
+        $content = $this->presentation($item, $type);
+        $shareTotals = [];
+        $pricing = $content['price_breakdown'];
+        if ($pricing && $pricing['share_enabled']) {
+            $feesPerPurchase = (float) $pricing['gst_amount'] + (float) $pricing['platform_fee_amount'];
+            foreach ($summary['currencies'] as $currency => $collected) {
+                $count = (int) ($summary['currency_counts'][$currency] ?? 0);
+                $shareableCollected = max(0, (float) $collected - $feesPerPurchase * $count);
+                $baseTotal = (float) $pricing['share_basis_amount'] * $count;
+                $zoGrossShare = round($baseTotal * (float) $pricing['zostream_share_percent'] / 100, 2);
+                $ownerShare = round($baseTotal * (float) $pricing['content_owner_share_percent'] / 100, 2);
+                $zoShare = round($shareableCollected - $ownerShare, 2);
+                $shareTotals[] = [
+                    'currency' => $currency,
+                    'purchase_count' => $count,
+                    'total_collected' => round((float) $collected, 2),
+                    'shareable_collected' => round($shareableCollected, 2),
+                    'zostream_gross_share' => $zoGrossShare,
+                    'subscription_discount' => round($zoGrossShare - $zoShare, 2),
+                    'zostream_share' => $zoShare,
+                    'content_owner_share' => $ownerShare,
+                ];
+            }
+        }
+
         // Pass an explicit public projection; never serialize content/payment models.
         return response()->view('ppv-report', [
-            'content' => $this->presentation($item, $type),
+            'content' => $content,
             'children' => $children,
             'summary' => $summary,
+            'shareTotals' => $shareTotals,
             'period' => $period,
             'updatedAt' => $updatedAt,
         ])->header('Cache-Control', 'no-store')->header('X-Robots-Tag', 'noindex, nofollow');
