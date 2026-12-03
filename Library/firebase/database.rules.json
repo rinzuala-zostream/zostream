@@ -79,7 +79,7 @@
       "user_messages": {
         "$uid": {
           "$room": {
-            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && auth.uid === $uid && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
+            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && auth.uid === $uid && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
             ".indexOn": [
               "cursor",
               "sender_id"
@@ -90,7 +90,7 @@
       "user_sync_events": {
         "$uid": {
           "$room": {
-            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && auth.uid === $uid && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
+            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && auth.uid === $uid && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
             ".indexOn": [
               "cursor"
             ]
@@ -118,7 +118,7 @@
       "rooms": {
         "$room": {
           "messages": {
-            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
+          ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
             ".indexOn": [
               "cursor"
             ]
@@ -132,7 +132,7 @@
             "expires_at"
           ],
           "$session": {
-            ".write": "auth != null && ((!newData.exists() && data.child('user_id').val() === auth.uid) || (auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true) && root.child('chat_v1/rooms').child($room).child('state/can_send').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('can_send').val() === true && newData.child('user_id').val() === auth.uid && (!data.exists() || data.child('user_id').val() === auth.uid)))",
+            ".write": "auth != null && ((!newData.exists() && data.child('user_id').val() === auth.uid) || (auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true) && root.child('chat_v1/rooms').child($room).child('state/can_send').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('can_send').val() === true && newData.child('user_id').val() === auth.uid && (!data.exists() || data.child('user_id').val() === auth.uid)))",
             ".validate": "newData.hasChildren(['user_id','name','expires_at','sequence']) && (!data.exists() || newData.child('sequence').val() >= data.child('sequence').val())",
             "user_id": {
               ".validate": "newData.isString() && newData.val() === auth.uid"

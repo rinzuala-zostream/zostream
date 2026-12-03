@@ -1,6 +1,6 @@
 # Mobile chat contract
 
-Android and iOS use ZoStream bearer authentication for chat. Message writes, membership, invitations, reactions, reads, pins and reports go through `/api/v2/chat`; only ephemeral typing is client-writable in RTDB. Chat no longer has user-to-user blocking. Watch Together playback/control is outside this change.
+Android and iOS use ZoStream bearer authentication for chat. Message writes, membership, invitations, reactions, reads, pins, reports and room moderation go through `/api/v2/chat`; only ephemeral typing is client-writable in RTDB. Watch Together playback/control is outside this change.
 
 ## Realtime access
 
@@ -16,7 +16,7 @@ RTDB rules allow an active member with a valid chat lease to read that room's ca
 
 Global, movie and episode rooms use `POST rooms/join`. Private rooms require an accepted invitation and use `POST invite-rooms/{room}/join`. A removed member cannot reactivate themselves by joining again.
 
-`POST rooms/{room}/messages` accepts `body` (1,000 characters), UUID `request_id`, `spoiler`, and optional `reply_to_id`, movie suggestion ID, room invitation ID or movie moment. Sender identity comes from the authenticated SQL row. Reply targets must exist in the same room; movie suggestion fields are resolved from the published catalog; moments must match the room's title.
+`POST rooms/{room}/messages` accepts `room_id`, `body` (1,000 characters), UUID `request_id`, `spoiler`, and optional `reply_to_id`, movie suggestion ID, room invitation ID or movie moment. Current Android and iOS clients send `room_id` in the body; when present, the backend first authorizes the sender for the route room, then rejects a body/route mismatch. Sender identity comes from the authenticated SQL row. Reply targets must exist in the same room; movie suggestion fields are resolved from the published catalog; moments must match the room's title.
 
 A shared cache lock serializes room mutations. An RTDB transaction allocates a monotonic numeric cursor. One multi-location update writes the canonical message, request deduplication mapping, room cursor, per-member sync events, account invalidations and notification outbox entries. The message body is written once regardless of room size. Retrying the same request ID returns the existing message.
 
@@ -40,6 +40,8 @@ Loading/caching never marks messages read. Only visible message rows enqueue a r
 
 Both SDKs write `room_typing/{room}/{uid}_{typingSessionID}` directly through the native adapter. Rules enforce the caller's UID, token-bound name, send permission, nondecreasing sequence and an expiry no more than ten seconds ahead. Native clients use a six-second expiry and register `onDisconnect` removal. Multiple device/session indicators are deduplicated per user; a user's own indicator is hidden. Typing never produces a push. The HTTP typing endpoint remains as recovery/older-client compatibility.
 
+The current room UI consumes the RTDB typing snapshot listener. It does not issue an additional HTTP typing read for RTDB protocol clients; older socket clients retain the HTTP snapshot fallback. This keeps typing reads on the single live listener.
+
 ## Private rooms and moderation
 
 Create/invite endpoints use existing phone lookup, contact picker, user long-press, invitation list and deep-link screens. Invitation tokens are random and bound to the recipient's ZoStream account. Sharing `/invite` creates a card; opening it creates a pending invitation and does not admit someone until they accept. Only the creator can invite additional people or end a room.
@@ -47,6 +49,8 @@ Create/invite endpoints use existing phone lookup, contact picker, user long-pre
 Ordinary private rooms expire one hour after their last message. Reads, typing and reactions do not extend this period. Expiry is enforced during authorization and in `chat:maintain`. Rooms marked as Watch Together content or actively watching are excluded from ordinary-chat expiry.
 
 Reactions use desired active/inactive state. Pins require existing ZoStream administrator access. Reports persist the reporter, message and reason.
+
+Room creators can block a member from an ordinary private room; ZoStream administrators can block members from any room. The action is available from a non-own message's existing long-press menu. `POST rooms/{room}/blocks` accepts `user_id` and optional `blocked` (default `true`). The backend records `rooms/{room}/blocked/{uid}`, marks membership inactive and prevents the user from sending through API authorization. RTDB rules also deny blocked UIDs access to room message, sync-event and typing paths, so an existing listener is revoked. An authorized creator can unblock the member with `blocked: false`; administrators can unblock any member. This is room-scoped moderation, not a personal user-to-user hide/block list.
 
 ## Push policy and operation
 

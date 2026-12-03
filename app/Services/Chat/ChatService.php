@@ -236,6 +236,7 @@ class ChatService
             $uid = $actor['uid'];
             $s = $this->room($room, $uid, true);
             $markStage('room_authorization_ms');
+            abort_unless(! isset($p['room_id']) || $p['room_id'] === $room, 422, 'The selected chat room does not match this request.');
             $request = strtolower($p['request_id']);
             if ($id = $this->store->get("room_requests/$room/$uid/$request")) {
                 $message = $this->publicMessage($this->message($room, $id), $uid);
@@ -707,6 +708,70 @@ class ChatService
             $this->store->update($u);
 
             return ['ended' => true];
+        });
+    }
+
+    /**
+     * Remove or restore a room member. Blocking is scoped to one room; the
+     * room's blocked UID projection is also consumed by the RTDB rules so the
+     * blocked account cannot keep a live message/typing subscription.
+     */
+    public function blockMember(array $actor, string $room, string $targetUid, bool $blocked): array
+    {
+        abort_if($targetUid === $actor['uid'], 422, 'You cannot block yourself from this room.');
+
+        return $this->locked($room, function () use ($actor, $room, $targetUid, $blocked) {
+            $state = $this->room($room);
+            $isHost = ($state['room_type'] ?? '') === 'invite'
+                && ($state['creator_id'] ?? '') === $actor['uid']
+                && empty($state['content_type']);
+            abort_unless(($actor['is_admin'] ?? false) || $isHost, 403, 'Only a room creator or administrator can manage blocked members.');
+
+            $member = $this->store->get("rooms/$room/members/$targetUid");
+            abort_unless(is_array($member), 404, 'This room member is unavailable.');
+            abort_if(($state['creator_id'] ?? '') === $targetUid, 403, 'The room creator cannot be blocked.');
+            $blockPath = "rooms/$room/blocked/$targetUid";
+            $existing = $this->store->get($blockPath);
+            if ($blocked && is_array($existing)) {
+                return ['room_id' => $room, 'user_id' => $targetUid, 'blocked' => true];
+            }
+            if (! $blocked && ! is_array($existing)) {
+                return ['room_id' => $room, 'user_id' => $targetUid, 'blocked' => false];
+            }
+
+            $updates = [];
+            if ($blocked) {
+                abort_unless(($member['active'] ?? false) === true, 409, 'This user is not an active room member.');
+                $updates[$blockPath] = [
+                    'user_id' => $targetUid,
+                    'blocked_by' => $actor['uid'],
+                    'created_at' => now()->utc()->toIso8601String(),
+                    'previous_can_send' => (bool) ($member['can_send'] ?? false),
+                ];
+                $updates["rooms/$room/members/$targetUid/active"] = false;
+                $updates["rooms/$room/members/$targetUid/can_send"] = false;
+                foreach ($this->store->get("room_typing/$room") ?? [] as $key => $entry) {
+                    if (($entry['user_id'] ?? null) === $targetUid) {
+                        $updates["room_typing/$room/$key"] = null;
+                    }
+                }
+            } else {
+                abort_unless(($existing['blocked_by'] ?? '') === $actor['uid'] || ($actor['is_admin'] ?? false), 403,
+                    'Only the moderator who blocked this user or an administrator can unblock them.');
+                $updates[$blockPath] = null;
+                $updates["rooms/$room/members/$targetUid/active"] = true;
+                $updates["rooms/$room/members/$targetUid/can_send"] = (bool) ($existing['previous_can_send'] ?? true);
+            }
+
+            $cursor = $this->store->nextCursor();
+            $updates["rooms/$room/state/sync_cursor"] = $cursor;
+            foreach ($this->members($room) as $uid => $_member) {
+                $this->accountEvent($updates, (string) $uid, $cursor, 'room_state_invalidated');
+            }
+            $this->accountEvent($updates, $targetUid, $cursor, 'room_state_invalidated');
+            $this->store->update($updates);
+
+            return ['room_id' => $room, 'user_id' => $targetUid, 'blocked' => $blocked];
         });
     }
 }

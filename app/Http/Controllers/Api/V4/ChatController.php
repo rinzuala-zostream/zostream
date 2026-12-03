@@ -54,7 +54,12 @@ class ChatController extends Controller
 
                 return $this->chat->join($actor, $p['type'], $p['type'] === 'global' ? null : $p['content_id']);
             case 'send':
+                // Reject an unauthorized room send before parsing optional
+                // message fields; ChatService repeats this check under its
+                // mutation lock to close membership-change races.
+                $this->chat->room($room, $uid, true);
                 return $this->chat->send($actor, $room, $r->validate([
+                    'room_id' => ['sometimes', 'string', 'regex:/^[A-Za-z0-9_-]{1,80}$/D'],
                     'body' => 'required|string|max:1000', 'request_id' => 'required|uuid', 'spoiler' => 'sometimes|boolean',
                     'reply_to_id' => ['nullable', 'string', 'regex:/^[0-9]{1,19}$/D'],
                     'movie_suggestion' => 'nullable|array', 'movie_suggestion.id' => 'required_with:movie_suggestion|string|max:80',
@@ -123,6 +128,13 @@ class ChatController extends Controller
             case 'movies': return $this->movies($r, $room, $uid);
             case 'heartbeat': return $this->heartbeat($r, $room, $actor);
             case 'typing': return $this->typing($r, $room, $actor);
+            case 'block-member':
+                $p = $r->validate([
+                    'user_id' => ['required', 'string', 'regex:/^[A-Za-z0-9_-]{1,128}$/D'],
+                    'blocked' => 'sometimes|boolean',
+                ]);
+
+                return $this->chat->blockMember($actor, $room, $p['user_id'], (bool) ($p['blocked'] ?? true));
         }
         abort(404);
     }

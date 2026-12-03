@@ -133,7 +133,7 @@ class ChatApiTest extends TestCase
 
     private function send(string $uid, string $room = 'global', array $extra = []): \Illuminate\Testing\TestResponse
     {
-        return $this->asUser($uid)->postJson("/api/v2/chat/rooms/$room/messages", array_merge(['body' => 'Hello', 'request_id' => (string) Str::uuid()], $extra));
+        return $this->asUser($uid)->postJson("/api/v2/chat/rooms/$room/messages", array_merge(['room_id' => $room, 'body' => 'Hello', 'request_id' => (string) Str::uuid()], $extra));
     }
 
     public function test_unread_index_backfills_legacy_history_once_and_keeps_exact_counts(): void
@@ -306,15 +306,14 @@ class ChatApiTest extends TestCase
         $this->asUser('bob')->getJson('/api/v2/chat/invite-rooms')->assertJsonPath('data.rooms', []);
     }
 
-    public function test_chat_messages_are_visible_and_delivered_without_user_blocks(): void
+    public function test_room_creator_controls_moderation_while_members_can_read_chat(): void
     {
         $room = $this->privateRoom();
         $id = $this->send('alice', $room)->json('data.id');
         $this->assertNotNull($this->store->get("rooms/$room/messages/$id"));
         $this->assertNull($this->store->get("user_messages/bob/$room/$id"));
         $this->asUser('bob')->getJson("/api/v2/chat/rooms/$room/messages")->assertJsonCount(1, 'data.messages');
-        $this->asUser('bob')->getJson('/api/v2/chat/blocks')->assertNotFound();
-        $this->asUser('bob')->postJson('/api/v2/chat/blocks', ['user_id' => 'alice', 'blocked' => true])->assertNotFound();
+        $this->asUser('bob')->postJson("/api/v2/chat/rooms/$room/blocks", ['user_id' => 'alice', 'blocked' => true])->assertForbidden();
         $this->store->update(["room_typing/$room/alice_session" => ['user_id' => 'alice', 'name' => 'Alice', 'expires_at' => now()->addSeconds(6)->valueOf()]]);
         $this->getJson("/api/v2/chat/rooms/$room/typing")->assertJsonPath('data.users.0.user_id', 'alice');
     }

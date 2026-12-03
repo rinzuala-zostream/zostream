@@ -12,6 +12,7 @@ Route::prefix('v2/chat')
             ['GET', 'rooms/{roomId}/messages', 'history'],
             ['GET', 'rooms/{roomId}/messages/{messageId}', 'message'],
             ['POST', 'rooms/{roomId}/heartbeat', 'heartbeat'],
+            ['POST', 'rooms/{roomId}/blocks', 'block-member'],
             ['GET', 'rooms/{roomId}/sync', 'sync'],
             ['POST', 'firebase/token', 'token'],
             ['POST', 'firebase/lease', 'lease'],
@@ -44,7 +45,7 @@ Route::prefix('v2/chat')
                     'inviteId' => '[0-9]{1,19}',
                     'token' => '[A-Za-z0-9]{64}',
                 ]);
-            if (in_array($action, ['send', 'rooms', 'invitees', 'lookup', 'react', 'report'], true)) {
+            if (in_array($action, ['send', 'rooms', 'invitees', 'lookup', 'react', 'report', 'block-member'], true)) {
                 $route->middleware($action === 'send' ? 'throttle:chat-send' : 'throttle:chat-api');
             }
         }
