@@ -28,14 +28,12 @@ class ZoChatClient(
     var onBadgeEvent: ((JSONObject) -> Unit)? = null
     var onUnreadRoomChange: ((JSONObject) -> Unit)? = null
     var onMessage: ((JSONObject) -> Unit)? = null
-    var onTyping: ((org.json.JSONArray) -> Unit)? = null
     var onOverlayMessage: ((JSONObject) -> Unit)? = null
     private var controlToken: String? = null
     private var controlChannel: String? = null
     private var controlSubscribed = false
     private var feedChannel: String? = null
     private var feedSubscribed = false
-    private var typingVersion = 0L
     private var recoveryDelay = 5_000L
     private val liveVersions = linkedMapOf<String, Long>()
     private val liveKinds = linkedMapOf<String, String>()
@@ -135,12 +133,6 @@ class ZoChatClient(
 
     fun request(path: String, body: JSONObject? = null, callback: (JSONObject?, String?) -> Unit) {
         if (closed) return
-        if (usesFirebaseRealtime && path == "rooms/${room?.optString("room_id")}/typing" && body != null &&
-            credentials()?.let { owner == null || owner == it.ownerKey } == true &&
-            firebaseSource?.writeTyping(room!!.getString("room_id"), body.optString("typing_session_id"), body.optLong("typing_sequence"), body.optBoolean("active")) == true) {
-            callback(JSONObject().put("users", org.json.JSONArray()), null)
-            return
-        }
         val requestOwner = credentials()?.ownerKey
         val requestPlaybackToken = playbackToken()
         val requestRoomRevision = roomRevision
@@ -159,23 +151,6 @@ class ZoChatClient(
                     })
             }
         }
-    }
-
-    /** Final stop is independent of the room request queue so close cannot cancel it. */
-    fun stopTyping(roomId: String, sessionId: String, sequence: Long) {
-        val c = credentials()?.takeIf { owner == null || owner == it.ownerKey } ?: return
-        if (usesFirebaseRealtime && firebaseSource?.writeTyping(roomId, sessionId, sequence, false) == true) return
-        val body = JSONObject().put("active", false).put("typing_session_id", sessionId).put("typing_sequence", sequence)
-        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/v2/chat/rooms/$roomId/typing")
-            .header("Authorization", "Bearer " + c.accessToken.removePrefix("Bearer "))
-            .header("Device-Token", c.deviceToken).header("Accept", "application/json")
-            .header("X-Client-Platform", "android").header("X-Client-Version", version)
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-        playbackToken()?.takeIf { it.isNotBlank() }?.let { request.header("X-Playback-Token", it) }
-        http.newCall(request.build()).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: java.io.IOException) { }
-            override fun onResponse(call: Call, response: Response) { response.close() }
-        })
     }
 
     private fun perform(path: String, body: JSONObject?, requestOwner: String?, requestPlaybackToken: String?): JSONObject {
@@ -360,20 +335,15 @@ class ZoChatClient(
         val identity = credentials()?.ownerKey ?: return
         if (owner != null && owner != identity) { close(); return }
         owner = identity
-        if (firebaseSource != null && summary.optBoolean("firebase_realtime")) {
-            usesFirebaseRealtime = true
-            main.removeCallbacks(reconcile)
-            unreadChannels = emptySet()
-            room = summary
-            firebaseCursor = summary.optLong("event_cursor")
-            firebaseStream?.updateAccountCursor(firebaseCursor)
-            startFirebase()
-            return
-        }
         if (usesFirebaseRealtime) stopFirebase()
         usesFirebaseRealtime = false
         val list = summary.optJSONArray("channels") ?: return
         val wanted = (0 until list.length()).map { list.getString(it) }.toSet()
+        if (wanted.isEmpty()) {
+            unreadChannels = emptySet()
+            room = summary
+            return
+        }
         val previous = unreadChannels.orEmpty()
         if ((wanted - previous).isNotEmpty()) isConnected = false
         (previous - wanted).forEach { target ->
@@ -415,7 +385,6 @@ class ZoChatClient(
                 onMessage?.invoke(message)
                 if (overlay && !message.optBoolean("deleted")) onOverlayMessage?.invoke(message)
             },
-            { users -> onTyping?.invoke(users) },
         ).also { it.start() }
     }
 
@@ -505,7 +474,7 @@ class ZoChatClient(
 
     private fun clearFeed() {
         feedChannel?.let { sendEvent("pusher:unsubscribe", JSONObject().put("channel", it)) }
-        feedChannel = null; feedSubscribed = false; typingVersion = 0L
+        feedChannel = null; feedSubscribed = false
     }
 
     private fun connect() {
@@ -575,17 +544,6 @@ class ZoChatClient(
                                 }
                                 Unit
                             }
-                            "chat.typing" -> {
-                                if (!feedSubscribed || event.optString("channel") != feedChannel) return@post
-                                val data = event.opt("data").let { if (it is JSONObject) it else JSONObject(it?.toString() ?: "{}") }
-                                val version = data.optLong("event_id")
-                                val users = data.optJSONArray("users") ?: return@post
-                                if (data.optString("room_id") != room?.optString("room_id") || version <= typingVersion) return@post
-                                typingVersion = version
-                                if ((0 until users.length()).any { users.optJSONObject(it)?.opt("is_admin") !is Boolean }) {
-                                    onChanged("typing", null)
-                                } else onTyping?.invoke(users)
-                            }
                             "chat.message" -> {
                                 if (feedSubscribed && event.optString("channel") == feedChannel) {
                                     val data = event.opt("data").let { if (it is JSONObject) it else JSONObject(it?.toString() ?: "{}") }
@@ -630,7 +588,6 @@ class ZoChatClient(
                                 if (channel == null || event.optString("channel") != channel) return@post
                                 val data = event.opt("data").let { if (it is JSONObject) it else JSONObject(it?.toString() ?: "{}") }
                                 val kind = data.getString("kind")
-                                if (kind == "typing" && feedSubscribed && onTyping != null && data.optBoolean("typing_feed")) return@post
                                 data.optJSONObject("room_invite")?.let { onRoomInviteState?.invoke(it) }
                                 val watch = data.optJSONObject("watch")
                                 if (watch != null) onWatchState?.invoke(watch)

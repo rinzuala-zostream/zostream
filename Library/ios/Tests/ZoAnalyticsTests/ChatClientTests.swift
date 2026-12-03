@@ -23,17 +23,11 @@ private final class ChatURLProtocol: URLProtocol {
 @MainActor
 private final class FirebaseFixture: ChatFirebaseSource {
     var observers: [String: @MainActor @Sendable ([String: Any]) -> Void] = [:]
-    var typingWrites: [(String, Bool)] = []
-    func writeTyping(roomID: String, sessionID: String, sequence: Int64, active: Bool) -> Bool {
-        typingWrites.append((roomID, active))
-        return true
-    }
-
     func authenticate(owner: String, loadToken: @escaping @MainActor @Sendable () async throws -> ChatFirebaseToken) async throws -> String { "uid" }
     func invalidate(owner: String, uid: String) {}
     func observe(path: String, limit: UInt?, afterCursor: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                  onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
-        if path.contains("/messages") || path.contains("user_sync_events") { XCTAssertEqual(afterCursor, 4) }
+        if path.contains("/messages") { XCTAssertNil(afterCursor) }
         observers[path] = onValue
         onValue(path == ".info/connected" ? ["value": true] : [:])
         return { [weak self] in self?.observers.removeValue(forKey: path) }
@@ -124,8 +118,8 @@ final class ChatClientTests: XCTestCase {
             return result
         }
         await fulfillment(of: [posted], timeout: 3)
-        for _ in 0..<100 where fixture.observers["chat_v1/user_sync_events/uid/17"] == nil { await Task.yield() }
-        XCTAssertNotNil(fixture.observers["chat_v1/user_sync_events/uid/17"])
+        for _ in 0..<100 where fixture.observers["chat_v1/rooms/17/messages"] == nil { await Task.yield() }
+        XCTAssertNotNil(fixture.observers["chat_v1/rooms/17/messages"])
         var records: [String: Any] = [:]
         let ignoredReceipts = expectation(description: "Other operations remain unconfirmed")
         ignoredReceipts.expectedFulfillmentCount = 2
@@ -136,9 +130,6 @@ final class ChatClientTests: XCTestCase {
                 "body": "Hello", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": cursor
             ]
             fixture.observers["chat_v1/rooms/17/messages"]?(records)
-            fixture.observers["chat_v1/user_sync_events/uid/17"]?([String(format: "%020d", cursor): [
-                "cursor": cursor, "kind": "created", "message_id": id, "overlay_live": true
-            ]])
         }
         receipt("501", sender: "bob", operation: "op-123", cursor: 5)
         receipt("502", sender: "uid", operation: "different-op", cursor: 6)
@@ -178,34 +169,6 @@ final class ChatClientTests: XCTestCase {
     }
 
     @MainActor
-    func testFirebaseTypingWritesBypassHTTPAndStopSurvivesClose() async throws {
-        let fixture = FirebaseFixture()
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [ChatURLProtocol.self]
-        ChatURLProtocol.handle = { request in
-            let path = request.url!.path
-            XCTAssertFalse(path.hasSuffix("/typing"))
-            let payload: String
-            if path.hasSuffix("/join") {
-                payload = #"{"room_id":"17","room_type":"global","channel":"","websocket_url":"","user_id":"uid","firebase_realtime":true,"sync_cursor":4}"#
-            } else if path.hasSuffix("/lease") {
-                payload = #"{"room_projection_refreshed":true,"refresh_after_seconds":60}"#
-            } else { payload = #"{"events":[],"next_cursor":4,"has_more":false,"cursor_expired":false}"# }
-            return (200, "{\"success\":true,\"data\":" + payload + "}")
-        }
-        defer { ChatURLProtocol.handle = nil }
-        let client = ZoChatClient(baseURL: URL(string: "https://example.test")!, version: "test",
-            credentials: { AnalyticsCredentials(accessToken: "token", deviceToken: "device", ownerKey: "owner") }, session: URLSession(configuration: config))
-        client.firebaseSource = fixture
-        _ = try await client.join(type: "global", contentId: nil)
-        let _: ChatTypingSnapshot = try await client.request("rooms/17/typing", body: ["active": true, "typing_session_id": "session", "typing_sequence": Int64(1)], as: ChatTypingSnapshot.self)
-        client.close()
-        client.stopTyping(roomID: "17", sessionID: "session", sequence: 2)
-        XCTAssertEqual(fixture.typingWrites.map { $0.0 }, ["17", "17"])
-        XCTAssertEqual(fixture.typingWrites.map { $0.1 }, [true, false])
-    }
-
-    @MainActor
     func testReceiptArrivingBeforeInitialRecoveryIsStillDelivered() async {
         let fixture = FirebaseFixture()
         let delivered = expectation(description: "Receipt received during startup")
@@ -216,7 +179,7 @@ final class ChatClientTests: XCTestCase {
             connection: { _ in }, changed: { _, _ in }, message: { item, _ in
                 XCTAssertEqual(item.id, "501")
                 delivered.fulfill()
-            }, typing: { _ in })
+            })
         stream.start()
         defer { stream.close() }
         for _ in 0..<100 where fixture.observers["chat_v1/rooms/17/messages"] == nil { await Task.yield() }
@@ -224,9 +187,6 @@ final class ChatClientTests: XCTestCase {
         fixture.observers["chat_v1/rooms/17/messages"]?(["501": [
             "id": "501", "room_id": "17", "sender_id": "uid", "sender_name": "Me", "client_op_id": "op",
             "body": "Hello", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": 5
-        ]])
-        fixture.observers["chat_v1/user_sync_events/uid/17"]?(["00000000000000000005": [
-            "cursor": 5, "kind": "created", "message_id": "501", "overlay_live": true
         ]])
         await fulfillment(of: [delivered], timeout: 3)
     }
@@ -247,20 +207,17 @@ final class ChatClientTests: XCTestCase {
                 return ChatFirebaseSync(cursor_expired: false, next_cursor: 4, has_more: false, events: [])
             }, connection: { _ in }, changed: { _, _ in }, message: { item, overlay in
                 XCTAssertEqual(item.user_id, "bob")
-                XCTAssertTrue(overlay)
+                XCTAssertFalse(overlay)
                 delivered.fulfill()
-            }, typing: { _ in })
+            })
         stream.start()
         await fulfillment(of: [catchUp], timeout: 3)
         fixture.observers["chat_v1/rooms/17/messages"]?(["00000000000000000501": [
             "id": "501", "room_id": "17", "sender_id": "bob", "sender_name": "#Bob", "client_op_id": "request",
             "body": "Live", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": 5
         ]])
-        fixture.observers["chat_v1/user_sync_events/uid/17"]?(["00000000000000000005": [
-            "cursor": 5, "kind": "created", "message_id": "501", "overlay_live": true
-        ]])
         await fulfillment(of: [delivered], timeout: 3)
-        XCTAssertEqual(syncs, 1)
+        XCTAssertGreaterThanOrEqual(syncs, 1)
         stream.close()
         XCTAssertTrue(fixture.observers.isEmpty)
     }
@@ -399,35 +356,6 @@ final class ChatClientTests: XCTestCase {
         let result = try await client.request("rooms/1/messages", as: Value.self)
         XCTAssertTrue(result.ok); XCTAssertEqual(requests,2)
         client.close()
-    }
-
-    @MainActor
-    func testTypingStopSurvivesImmediateRoomTransportClose() async throws {
-        let delivered = expectation(description: "typing stop delivered")
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [ChatURLProtocol.self]
-        ChatURLProtocol.handle = { request in
-            XCTAssertEqual(request.url?.path, "/api/v2/chat/rooms/1/typing")
-            XCTAssertEqual(request.httpMethod, "POST")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token")
-            var body = request.httpBody ?? Data()
-            if let stream = request.httpBodyStream {
-                stream.open(); defer { stream.close() }
-                var buffer = [UInt8](repeating: 0, count: 1024)
-                while stream.hasBytesAvailable { let n = stream.read(&buffer, maxLength: buffer.count); if n <= 0 { break }; body.append(buffer, count: n) }
-            }
-            let json = try JSONSerialization.jsonObject(with: body) as! [String: Any]
-            XCTAssertEqual(json["active"] as? Bool, false)
-            XCTAssertEqual(json["typing_sequence"] as? Int, 2)
-            delivered.fulfill()
-            return (200, #"{"success":true,"data":{"users":[]}}"#)
-        }
-        let client = ZoChatClient(baseURL: URL(string: "https://example.test")!, version: "test", credentials: {
-            AnalyticsCredentials(accessToken: "token", deviceToken: "device", ownerKey: "alice")
-        }, session: URLSession(configuration: configuration))
-        client.stopTyping(roomID: "1", sessionID: UUID().uuidString, sequence: 2)
-        client.close()
-        await fulfillment(of: [delivered], timeout: 2)
     }
 
     func testHistoryDecodesLargeStringIdentifiersAndDeletedMessages() throws {

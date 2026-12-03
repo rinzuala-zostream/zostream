@@ -18,7 +18,6 @@ Route::prefix('v2/chat')
             ['POST', 'firebase/lease', 'lease'],
             ['GET', 'unread', 'unread'],
             ['POST', 'rooms/{roomId}/read', 'read'],
-            ['GET|POST', 'rooms/{roomId}/typing', 'typing'],
             ['POST', 'rooms/{roomId}/messages/{messageId}/reactions', 'react'],
             ['GET', 'rooms/{roomId}/pins', 'pins'],
             ['POST', 'rooms/{roomId}/messages/{messageId}/pin', 'pin'],

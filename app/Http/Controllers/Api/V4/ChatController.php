@@ -27,7 +27,7 @@ class ChatController extends Controller
             $action = $r->route('chatAction');
             $data = $this->execute($action, $r, $actor, $room, $id);
             if (array_key_exists('firebase_realtime', $data)) {
-                $data['firebase_realtime'] = $r->header('X-Chat-Protocol') === 'rtdb-2';
+                $data['firebase_realtime'] = (bool) $data['firebase_realtime'] && $r->header('X-Chat-Protocol') === 'rtdb-2';
             }
 
             return V4Response::success($data, status: $action === 'send' ? 201 : 200);
@@ -127,7 +127,6 @@ class ChatController extends Controller
             case 'invite-status': return $this->inviteStatus($r, $room, $uid);
             case 'movies': return $this->movies($r, $room, $uid);
             case 'heartbeat': return $this->heartbeat($r, $room, $actor);
-            case 'typing': return $this->typing($r, $room, $actor);
             case 'block-member':
                 $p = $r->validate([
                     'user_id' => ['required', 'string', 'regex:/^[A-Za-z0-9_-]{1,128}$/D'],
@@ -237,29 +236,6 @@ class ChatController extends Controller
         }
 
         return ['online_count' => $count];
-    }
-
-    private function typing(Request $r, string $room, array $actor): array
-    {
-        $uid = $actor['uid'];
-        $this->chat->room($room, $uid, $r->isMethod('post'));
-        if ($r->isMethod('post')) {
-            $p = $r->validate(['active' => 'required|boolean', 'typing_session_id' => 'required|uuid', 'typing_sequence' => 'required|integer|min:0']);
-            $path = "room_typing/$room/".$uid.'_'.$p['typing_session_id'];
-            $old = $this->chat->store->get($path);
-            if ($p['typing_sequence'] >= ($old['sequence'] ?? 0)) {
-                $this->chat->store->update([$path => ['user_id' => $uid, 'name' => $actor['name'], 'sequence' => $p['typing_sequence'], 'expires_at' => $p['active'] ? now()->addSeconds(6)->valueOf() : 0]]);
-            }
-        }
-        $users = [];
-        foreach ($this->chat->store->get("room_typing/$room") ?? [] as $entry) {
-            if (($entry['expires_at'] ?? 0) <= now()->valueOf() || $entry['user_id'] === $uid) {
-                continue;
-            }
-            $users[$entry['user_id']] = ['user_id' => $entry['user_id'], 'name' => $entry['name'], 'is_admin' => false, 'expires_in' => (int) ceil(($entry['expires_at'] - now()->valueOf()) / 1000)];
-        }
-
-        return ['users' => array_values($users)];
     }
 
     private function inviteStatus(Request $r, string $room, string $uid): array

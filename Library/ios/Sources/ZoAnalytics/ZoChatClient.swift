@@ -25,18 +25,6 @@ public struct ChatMoment: Codable, Sendable, Equatable {
     }
 }
 
-public struct ChatTypist: Decodable, Identifiable, Equatable, Sendable {
-    public let user_id: String
-    public let name: String
-    public let is_admin: Bool?
-    public let expires_in: Int?
-    public var id: String { user_id }
-}
-
-public struct ChatTypingSnapshot: Decodable, Sendable {
-    public let users: [ChatTypist]
-}
-
 public struct ChatMovieSuggestion: Codable, Identifiable, Sendable, Equatable {
     public let id: String
     public let title: String
@@ -152,14 +140,12 @@ public final class ZoChatClient {
         let task: Task<Void, Never>
     }
     private var pendingSends: [UUID: PendingSend] = [:]
-    public var onTyping: (([ChatTypist]) -> Void)?
     public var onOverlayMessage: ((ChatMessage) -> Void)?
     private var controlToken: String?
     private var controlChannel: String?
     private var controlSubscribed = false
     private var feedChannel: String?
     private var feedSubscribed = false
-    private var typingVersion: UInt64 = 0
     private var recoveryDelay: Double = 5
     private var liveVersions: [String: UInt64] = [:]
     private var liveKinds: [String: String] = [:]
@@ -206,12 +192,6 @@ public final class ZoChatClient {
     public func request<T: Decodable>(_ path: String, body: [String: Any]? = nil, as type: T.Type, retryUnauthorized: Bool = true) async throws -> T {
         guard baseURL.scheme == "https" else { throw ChatFailure(message: "Chat API must use HTTPS") }
         guard !closed, let c = credentials(), owner == nil || owner == c.ownerKey else { throw ChatFailure(message: "Please sign in again and reopen chat.") }
-        if usesFirebaseRealtime, path.hasSuffix("/typing"), let body,
-           let active = body["active"] as? Bool, let sessionID = body["typing_session_id"] as? String,
-           let sequence = body["typing_sequence"] as? Int64, let id = room?.room_id,
-           path == "rooms/\(id)/typing", firebaseSource?.writeTyping(roomID: id, sessionID: sessionID, sequence: sequence, active: active) == true {
-            return try JSONDecoder().decode(T.self, from: Data(#"{"users":[]}"#.utf8))
-        }
         guard let url = URL(string: baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/v2/chat/" + path) else { throw ChatFailure(message: "Invalid chat URL") }
         var request = URLRequest(url: url)
         request.setValue("Bearer " + c.accessToken.replacingOccurrences(of: "Bearer ", with: ""), forHTTPHeaderField: "Authorization")
@@ -382,26 +362,6 @@ public final class ZoChatClient {
         terminal.dataTask(with: request) { _, _, _ in terminal.finishTasksAndInvalidate() }.resume()
     }
 
-    /// A final idle/close signal must survive cancellation of the room transport.
-    public func stopTyping(roomID: String, sessionID: String, sequence: Int64) {
-        if let c = credentials(), owner == nil || owner == c.ownerKey, usesFirebaseRealtime,
-           firebaseSource?.writeTyping(roomID: roomID, sessionID: sessionID, sequence: sequence, active: false) == true { return }
-        guard let c = credentials(), owner == nil || owner == c.ownerKey,
-              let url = URL(string: baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/v2/chat/rooms/\(roomID)/typing") else { return }
-        var request = URLRequest(url: url, timeoutInterval: 5)
-        request.httpMethod = "POST"
-        request.setValue("Bearer " + c.accessToken.replacingOccurrences(of: "Bearer ", with: ""), forHTTPHeaderField: "Authorization")
-        request.setValue(c.deviceToken, forHTTPHeaderField: "Device-Token")
-        request.setValue("ios", forHTTPHeaderField: "X-Client-Platform")
-        request.setValue(version, forHTTPHeaderField: "X-Client-Version")
-        request.setValue(playbackToken(), forHTTPHeaderField: "X-Playback-Token")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["active": false, "typing_session_id": sessionID, "typing_sequence": sequence])
-        let terminal = URLSession(configuration: session.configuration)
-        terminal.dataTask(with: request) { _, _, _ in terminal.finishTasksAndInvalidate() }.resume()
-    }
-
     public func setRoomVisible(_ visible: Bool) {
         let changed = roomVisible != visible
         roomVisible = visible
@@ -463,18 +423,15 @@ public final class ZoChatClient {
         self.batchAuthorization = batchAuthorization
         guard !closed, let identity = credentials()?.ownerKey, owner == nil || owner == identity else { return }
         owner = identity
-        if firebaseRealtime && firebaseSource != nil {
-            usesFirebaseRealtime = true
-            syncTask?.cancel(); syncTask = nil
-            unreadChannels = []
-            firebaseCursor = eventCursor
-            firebaseStream?.updateAccountCursor(eventCursor)
-            startFirebase()
-            return
-        }
         if usesFirebaseRealtime { stopFirebase() }
         usesFirebaseRealtime = false
         let wanted = Set(channels)
+        if wanted.isEmpty {
+            unreadChannels = []
+            room = ChatRoom(room_id: "", room_type: "unread", channel: "", websocket_url: websocketURL,
+                            user_id: "", is_admin: nil, is_host: nil, room_name: nil, content_type: nil, watch_session: nil)
+            return
+        }
         if !wanted.subtracting(unreadChannels ?? []).isEmpty { isConnected = false }
         let removed = (unreadChannels ?? []).subtracting(wanted)
         unreadChannels = wanted; unreadSubscribed.formIntersection(wanted)
@@ -525,7 +482,7 @@ public final class ZoChatClient {
             else { self?.onChanged?(kind, id) }
         }, message: { [weak self] message, overlay in
             self?.receiveFirebaseMessage(message, overlay: overlay)
-        }, typing: { [weak self] users in self?.onTyping?(users) })
+        })
         firebaseStream = stream
         stream.start()
     }
@@ -681,7 +638,7 @@ public final class ZoChatClient {
 
     private func clearFeed() {
         if let feedChannel { Task { try? await self.sendEvent("pusher:unsubscribe", data: ["channel": feedChannel]) } }
-        feedChannel = nil; feedSubscribed = false; typingVersion = 0
+        feedChannel = nil; feedSubscribed = false
     }
 
     private func recoverLiveMessage(_ id: String, kind: String) {
@@ -763,19 +720,6 @@ public final class ZoChatClient {
                            let pending = self.visibilityFallbackSequence, sequence.int64Value >= pending {
                             self.cancelVisibilityFallback()
                         }
-                    case "chat.typing":
-                        guard self.feedSubscribed, event["channel"] as? String == self.feedChannel,
-                              payload["room_id"] as? String == self.room?.room_id,
-                              let version = (payload["event_id"] as? String).flatMap(UInt64.init),
-                              version > self.typingVersion,
-                              let data = try? JSONSerialization.data(withJSONObject: payload),
-                              let snapshot = try? JSONDecoder().decode(ChatTypingSnapshot.self, from: data) else { continue }
-                        self.typingVersion = version
-                        guard snapshot.users.allSatisfy({ $0.is_admin != nil }) else {
-                            self.onChanged?("typing", nil)
-                            continue
-                        }
-                        self.onTyping?(snapshot.users)
                     case "chat.message":
                         guard self.feedSubscribed, event["channel"] as? String == self.feedChannel,
                               payload["room_id"] as? String == self.room?.room_id,
@@ -822,8 +766,6 @@ public final class ZoChatClient {
                         }
                         guard let channel = self.channel, event["channel"] as? String == channel else { continue }
                         let kind = payload["kind"] as? String ?? "sync"
-                        if kind == "typing", self.feedSubscribed, self.onTyping != nil,
-                           payload["typing_feed"] as? Bool == true { continue }
                         if let invite = payload["room_invite"] as? [String: Any] { self.onRoomInviteState?(invite) }
                         if let watch = payload["watch"] as? [String: Any] {
                             self.onWatchState?(watch)
@@ -877,6 +819,6 @@ public final class ZoChatClient {
         receiveTask?.cancel(); retryTask?.cancel(); syncTask?.cancel(); recoveryTask?.cancel(); liveRecoveryTask?.cancel(); liveRecoveryTask = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         session.invalidateAndCancel()
-        onChanged = nil; onConnection = nil; onTyping = nil
+        onChanged = nil; onConnection = nil
     }
 }

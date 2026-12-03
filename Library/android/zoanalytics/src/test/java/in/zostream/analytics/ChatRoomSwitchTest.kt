@@ -21,44 +21,13 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ChatRoomSwitchTest {
-    @Test fun firebaseTypingUsesDirectWritesAndStopsAfterClosingTransport() {
-        val writes = mutableListOf<Pair<String, Boolean>>()
-        val source = object : ChatFirebaseSource {
-            override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
-            override fun invalidate(owner: String, uid: String) = Unit
-            override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit) = Closeable {}
-            override fun writeTyping(roomId: String, sessionId: String, sequence: Long, active: Boolean): Boolean {
-                writes += roomId to active
-                return true
-            }
-        }
-        val http = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            assertFalse(request.url.encodedPath.endsWith("/typing"))
-            val payload = if (request.url.encodedPath.endsWith("/join"))
-                JSONObject().put("room_id", "17").put("firebase_realtime", true)
-            else JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 60)
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(JSONObject().put("success", true).put("data", payload).toString().toResponseBody("application/json".toMediaType())).build()
-        }.build()
-        val client = ZoChatClient("https://example.test", { AnalyticsCredentials("token", "device", "owner") }, "test", onChanged = { _, _ -> }, onConnection = {}, http = http)
-        client.firebaseSource = source
-        var joined = false
-        client.join("global", null) { _, error -> assertNull(error); joined = true }
-        await { joined }
-        client.request("rooms/17/typing", JSONObject().put("active", true).put("typing_session_id", "session").put("typing_sequence", 1)) { _, error -> assertNull(error) }
-        client.close()
-        client.stopTyping("17", "session", 2)
-        assertEquals(listOf("17" to true, "17" to false), writes)
-    }
-
-    @Test fun firebaseDeliversLiveMessagesWithoutAnotherSqlRequestAndDetaches() {
+    @Test fun firebaseMessageStreamDeliversNewMessagesAndSyncsOtherEvents() {
         val observers = mutableMapOf<String, (JSONObject) -> Unit>()
         val source = object : ChatFirebaseSource {
             override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
             override fun invalidate(owner: String, uid: String) = Unit
             override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
-                if (path.contains("/messages") || path.contains("user_sync_events")) assertEquals(4L, afterCursor)
+                if (path.contains("/messages")) assertNull(afterCursor)
                 observers[path] = onValue
                 onValue(if (path == ".info/connected") JSONObject().put("value", true) else JSONObject())
                 return Closeable { observers.remove(path) }
@@ -74,19 +43,17 @@ class ChatRoomSwitchTest {
                 JSONObject().put("next_cursor", 4)
             }
             callback(response, null)
-        }, {}, { _, _ -> }, { item, overlay -> messages.add(item to overlay) }, {})
+        }, {}, { _, _ -> }, { item, overlay -> messages.add(item to overlay) })
         stream.start()
         val looper = shadowOf(Looper.getMainLooper())
         looper.idleFor(java.time.Duration.ofSeconds(1))
         val record = JSONObject().put("id", "501").put("room_id", "17").put("sender_id", "bob").put("sender_name", "#Bob")
             .put("client_op_id", "request").put("body", "Live").put("created_at_iso", "2026-11-27T00:00:00Z").put("cursor", 5)
         observers.getValue("chat_v1/rooms/17/messages")(JSONObject().put("00000000000000000501", record))
-        val event = JSONObject().put("cursor", 5).put("kind", "created").put("message_id", "501").put("overlay_live", true)
-        observers.getValue("chat_v1/user_sync_events/uid/17")(JSONObject().put("00000000000000000005", event))
         looper.idleFor(java.time.Duration.ofSeconds(1))
-        assertEquals(1, syncs)
+        assertTrue(syncs >= 1)
         assertEquals("bob", messages.single().first.getString("user_id"))
-        assertTrue(messages.single().second)
+        assertFalse(messages.single().second)
         stream.close()
         assertTrue(observers.isEmpty())
     }

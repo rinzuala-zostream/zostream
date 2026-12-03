@@ -314,8 +314,6 @@ class ChatApiTest extends TestCase
         $this->assertNull($this->store->get("user_messages/bob/$room/$id"));
         $this->asUser('bob')->getJson("/api/v2/chat/rooms/$room/messages")->assertJsonCount(1, 'data.messages');
         $this->asUser('bob')->postJson("/api/v2/chat/rooms/$room/blocks", ['user_id' => 'alice', 'blocked' => true])->assertForbidden();
-        $this->store->update(["room_typing/$room/alice_session" => ['user_id' => 'alice', 'name' => 'Alice', 'expires_at' => now()->addSeconds(6)->valueOf()]]);
-        $this->getJson("/api/v2/chat/rooms/$room/typing")->assertJsonPath('data.users.0.user_id', 'alice');
     }
 
     public function test_invitation_links_are_account_bound_and_decline_does_not_grant_access(): void

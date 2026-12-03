@@ -1,6 +1,6 @@
 # Mobile chat contract
 
-Android and iOS use ZoStream bearer authentication for chat. Message writes, membership, invitations, reactions, reads, pins, reports and room moderation go through `/api/v2/chat`; only ephemeral typing is client-writable in RTDB. Watch Together playback/control is outside this change.
+Android and iOS use ZoStream bearer authentication for chat. Message sends go through `/api/v2/chat` so the server checks membership and send permission before writing the canonical message to RTDB. Room membership, invitations, reactions, reads, pins, reports, moderation, and event synchronization go through the server API. Typing indicators have been removed. Watch Together playback/control is outside this change.
 
 ## Realtime access
 
@@ -10,7 +10,7 @@ Updated SDK requests advertise `X-Chat-Protocol: rtdb-2`. Join and unread respon
 
 `POST firebase/lease` accepts an optional `active_room_id`. It checks the current SQL session and room membership, renews `chat_v1/access/{uid}/{sessionHash}/expires_at` for at most 90 seconds (never beyond bearer expiry), and requests renewal after 30 seconds. A removed/expired room returns `room_projection_refreshed: false`, causing the SDK to detach and clear the transcript. Revoked ZoStream sessions cannot renew; outstanding RTDB access can last up to the existing 90-second lease.
 
-RTDB rules allow an active member with a valid chat lease to read that room's canonical `rooms/{room}/messages` stream, plus only their own `user_sync_events/{uid}/{room}` and `user_account_events/{uid}` feeds. Message bodies are stored once in the canonical room stream instead of being copied into every member's `user_messages` projection. The API sync endpoint resolves message events from that same canonical path. Writes remain server-owned apart from ephemeral typing.
+RTDB rules allow an active member with a valid chat lease to read that room's canonical `rooms/{room}/messages` stream. Mobile clients use the message stream as the only chat-data RTDB subscription; event metadata and unread summaries are fetched through server APIs. Message bodies are stored once in the canonical room stream instead of being copied into every member's `user_messages` projection. Writes remain server-owned.
 
 ## Messages and sync
 
@@ -36,21 +36,15 @@ Native disk caches store downloaded records, covered cursor ranges and a monoton
 
 Loading/caching never marks messages read. Only visible message rows enqueue a read-through acknowledgement; the read endpoint advances that cursor monotonically. Android badges immediately exclude locally viewed messages while acknowledgement is pending, keep at most one read request per room in flight, and retain acknowledged cursors in the account/device cache so an older unread summary cannot restore a cleared count. Reopening uses pending visible reads as well as acknowledged reads to place the new-message marker, even offline, and skips the viewer's own messages when resolving the next unread body inside a downloaded interval. If the opening interval is unavailable, the clients fetch it instead of displaying disconnected cache islands. Unread summaries and read acknowledgements include account snapshot cursors so late responses cannot overwrite a newer badge.
 
-## Typing
-
-Both SDKs write `room_typing/{room}/{uid}_{typingSessionID}` directly through the native adapter. Rules enforce the caller's UID, token-bound name, send permission, nondecreasing sequence and an expiry no more than ten seconds ahead. Native clients use a six-second expiry and register `onDisconnect` removal. Multiple device/session indicators are deduplicated per user; a user's own indicator is hidden. Typing never produces a push. The HTTP typing endpoint remains as recovery/older-client compatibility.
-
-The current room UI consumes the RTDB typing snapshot listener. It does not issue an additional HTTP typing read for RTDB protocol clients; older socket clients retain the HTTP snapshot fallback. This keeps typing reads on the single live listener.
-
 ## Private rooms and moderation
 
 Create/invite endpoints use existing phone lookup, contact picker, user long-press, invitation list and deep-link screens. Invitation tokens are random and bound to the recipient's ZoStream account. Sharing `/invite` creates a card; opening it creates a pending invitation and does not admit someone until they accept. Only the creator can invite additional people or end a room.
 
-Ordinary private rooms expire one hour after their last message. Reads, typing and reactions do not extend this period. Expiry is enforced during authorization and in `chat:maintain`. Rooms marked as Watch Together content or actively watching are excluded from ordinary-chat expiry.
+Ordinary private rooms expire one hour after their last message. Reads and reactions do not extend this period. Expiry is enforced during authorization and in `chat:maintain`. Rooms marked as Watch Together content or actively watching are excluded from ordinary-chat expiry.
 
 Reactions use desired active/inactive state. Pins require existing ZoStream administrator access. Reports persist the reporter, message and reason.
 
-Room creators can block a member from an ordinary private room; ZoStream administrators can block members from any room. The action is available from a non-own message's existing long-press menu. `POST rooms/{room}/blocks` accepts `user_id` and optional `blocked` (default `true`). The backend records `rooms/{room}/blocked/{uid}`, marks membership inactive and prevents the user from sending through API authorization. RTDB rules also deny blocked UIDs access to room message, sync-event and typing paths, so an existing listener is revoked. An authorized creator can unblock the member with `blocked: false`; administrators can unblock any member. This is room-scoped moderation, not a personal user-to-user hide/block list.
+Room creators can block a member from an ordinary private room; ZoStream administrators can block members from any room. The action is available from a non-own message's existing long-press menu. `POST rooms/{room}/blocks` accepts `user_id` and optional `blocked` (default `true`). The backend records `rooms/{room}/blocked/{uid}`, marks membership inactive and prevents the user from sending through API authorization. RTDB rules also deny blocked UIDs access to the room message path, so an existing listener is revoked. An authorized creator can unblock the member with `blocked: false`; administrators can unblock any member. This is room-scoped moderation, not a personal user-to-user hide/block list.
 
 ## Push policy and operation
 

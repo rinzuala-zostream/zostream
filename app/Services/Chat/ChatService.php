@@ -443,7 +443,7 @@ class ChatService
         }
 
         return ['rooms' => $rooms, 'total_unread' => array_sum(array_column($rooms, 'unread_count')), 'user_id' => $uid, 'is_admin' => $this->user($uid)['is_admin'],
-            'channels' => [], 'websocket_url' => '', 'firebase_realtime' => true, 'event_cursor' => (string) $snapshot];
+            'channels' => [], 'websocket_url' => '', 'firebase_realtime' => false, 'event_cursor' => (string) $snapshot];
     }
 
     public function read(string $room, string $uid, string $id): array
@@ -700,7 +700,7 @@ class ChatService
         return $this->locked($room, function () use ($actor, $room) {
             $s = $this->room($room, $actor['uid']);
             abort_unless(($s['creator_id'] ?? '') === $actor['uid'] && empty($s['content_type']), 403);
-            $u = ["rooms/$room/state/active" => false, "rooms/$room/state/can_send" => false, "room_typing/$room" => null];
+            $u = ["rooms/$room/state/active" => false, "rooms/$room/state/can_send" => false];
             $cursor = $this->store->nextCursor();
             foreach ($this->members($room) as $uid => $m) {
                 $this->accountEvent($u, (string) $uid, $cursor, 'room_state_invalidated');
@@ -714,7 +714,7 @@ class ChatService
     /**
      * Remove or restore a room member. Blocking is scoped to one room; the
      * room's blocked UID projection is also consumed by the RTDB rules so the
-     * blocked account cannot keep a live message/typing subscription.
+     * blocked account cannot keep a live message subscription.
      */
     public function blockMember(array $actor, string $room, string $targetUid, bool $blocked): array
     {
@@ -750,11 +750,6 @@ class ChatService
                 ];
                 $updates["rooms/$room/members/$targetUid/active"] = false;
                 $updates["rooms/$room/members/$targetUid/can_send"] = false;
-                foreach ($this->store->get("room_typing/$room") ?? [] as $key => $entry) {
-                    if (($entry['user_id'] ?? null) === $targetUid) {
-                        $updates["room_typing/$room/$key"] = null;
-                    }
-                }
             } else {
                 abort_unless(($existing['blocked_by'] ?? '') === $actor['uid'] || ($actor['is_admin'] ?? false), 403,
                     'Only the moderator who blocked this user or an administrator can unblock them.');

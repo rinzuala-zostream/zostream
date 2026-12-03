@@ -10,7 +10,6 @@ import java.io.Closeable
 interface ChatFirebaseSource {
     fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit)
     fun invalidate(owner: String, uid: String)
-    fun writeTyping(roomId: String, sessionId: String, sequence: Long, active: Boolean): Boolean = false
     fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable
 }
 
@@ -24,20 +23,11 @@ internal class ChatFirebaseStream(
     private val connection: (Boolean) -> Unit,
     private val changed: (String, String?) -> Unit,
     private val message: (JSONObject, Boolean) -> Unit,
-    private val typing: (JSONArray) -> Unit,
 ) : Closeable {
     private val main = Handler(Looper.getMainLooper())
     private val observations = mutableListOf<Closeable>()
     private var cursor = initialCursor
-    private var observedCursor = initialCursor
-    private val overlayEvents = mutableSetOf<Long>()
-    private var receivedSnapshot = false
-    private var accountKeys: Set<String>? = null
-    private var roomStateChanged = false
-    private val roomEvents = sortedMapOf<Long, JSONObject>()
-    private var messages = emptyMap<String, JSONObject>()
-    private var needsRecovery = true
-    private var disconnectRevision = 0
+    private val deliveredMessages = mutableSetOf<String>()
     private var closed = false
     private var online = false
     private var draining = false
@@ -96,43 +86,6 @@ internal class ChatFirebaseStream(
             }
         }
         val scope = roomId
-        val path = if (scope == null) "chat_v1/user_account_events/$user" else "chat_v1/user_sync_events/$user/$scope"
-        observations += source.observe(path, 100, cursor.takeIf { scope != null }, { snapshot ->
-            if (valid(run)) {
-                retryMs = 1_000
-                if (scope == null) {
-                    val keys = snapshot.keys().asSequence().toSet()
-                    val previous = accountKeys
-                    val updates = if (previous == null) keys.filter { (it.toLongOrNull() ?: 0) > cursor } else keys - previous
-                    accountKeys = keys
-                    if (updates.any { snapshot.optJSONObject(it)?.optString("kind") == "room_state_invalidated" }) {
-                        roomStateChanged = true
-                    }
-                    if (previous == null || updates.isNotEmpty()) scheduleDrain()
-                    return@observe
-                }
-                var newest = cursor
-                snapshot.keys().forEach { key ->
-                    key.toLongOrNull()?.let { event ->
-                        val payload = snapshot.optJSONObject(key) ?: return@let
-                        if (event > cursor) roomEvents[event] = payload
-                        newest = maxOf(newest, event)
-                        if (event > observedCursor && online && receivedSnapshot && payload.optBoolean("overlay_live")) {
-                            overlayEvents.add(event)
-                        }
-                    }
-                }
-                while (roomEvents.size > 100) {
-                    roomEvents.remove(roomEvents.firstKey())
-                    needsRecovery = true
-                }
-                receivedSnapshot = true
-                if (newest > observedCursor) {
-                    observedCursor = newest
-                    scheduleDrain()
-                }
-            }
-        }, denied)
         observations += source.observe(".info/connected", null, null, { value ->
             if (valid(run)) {
                 val connected = value.optBoolean("value")
@@ -140,40 +93,22 @@ internal class ChatFirebaseStream(
                 online = connected
                 if (changedConnection) {
                     connection(connected)
-                    if (connected) scheduleDrain() else {
-                        disconnectRevision++
-                        overlayEvents.clear()
-                        receivedSnapshot = false
-                        needsRecovery = true
-                        if (scope == null) roomStateChanged = true
-                        typing(JSONArray())
-                    }
+                    if (connected) scheduleDrain()
                 }
             }
         }, denied)
-        if (scope != null) observations += source.observe("chat_v1/rooms/$scope/messages", 30, cursor, { snapshot ->
-            if (valid(run)) messages = snapshot.keys().asSequence().mapNotNull { key ->
-                snapshot.optJSONObject(key)?.let { it.optString("id") to it }
-            }.toMap()
-        }, denied)
-        if (scope != null) observations += source.observe("chat_v1/room_typing/$scope", 20, null, { snapshot ->
+        if (scope != null) observations += source.observe("chat_v1/rooms/$scope/messages", 30, null, { snapshot ->
             if (valid(run)) {
-                val users = linkedMapOf<String, JSONObject>()
-                val now = System.currentTimeMillis()
+                retryMs = 1_000
                 snapshot.keys().forEach { key ->
-                    val item = snapshot.optJSONObject(key) ?: return@forEach
-                    val sender = item.optString("user_id")
-                    val remaining = item.optLong("expires_at") - now
-                    if (remaining > 0 && sender.isNotBlank() && sender != user) users[sender] = JSONObject().put("user_id", sender).put("name", item.optString("name", "Viewer"))
-                        .put("is_admin", item.optBoolean("is_admin")).put("expires_in", (remaining + 999) / 1_000)
+                    val record = snapshot.optJSONObject(key) ?: return@forEach
+                    val id = record.optString("id")
+                    if (id.isBlank() || id == "null" || record.optLong("cursor") <= cursor || !deliveredMessages.add(id)) return@forEach
+                    liveMessage(record)?.let { message(it, false) }
                 }
-                typing(JSONArray(users.values.toList()))
+                scheduleDrain()
             }
         }, denied)
-    }
-
-    fun updateAccountCursor(value: Long) {
-        if (roomId == null) cursor = maxOf(cursor, value)
     }
 
     private fun scheduleDrain() {
@@ -189,31 +124,7 @@ internal class ChatFirebaseStream(
         if (!valid(run) || !online || !pending || draining) return
         pending = false
         lastDrainAt = android.os.SystemClock.elapsedRealtime()
-        val scope = roomId
-        if (scope == null) {
-            val kind = if (roomStateChanged) "room_state_invalidated" else "unread_invalidated"
-            roomStateChanged = false
-            changed(kind, null)
-            return
-        }
-        if (!needsRecovery) {
-            val events = roomEvents.filterKeys { it > cursor }
-            for ((eventCursor, event) in events) {
-                val kind = event.optString("kind")
-                val record = messages[event.optString("message_id")]
-                val payload = if (kind == "created" || kind == "deleted") liveMessage(record, eventCursor) else null
-                if ((kind == "created" || kind == "deleted") && payload == null) {
-                    needsRecovery = true
-                    break
-                }
-                dispatch(event, payload)
-                if (!valid(run)) return
-                cursor = eventCursor
-                roomEvents.remove(eventCursor)
-            }
-            if (!needsRecovery) return
-        }
-        val recoveryStartedAt = disconnectRevision
+        val scope = roomId ?: return
         draining = true
         request("rooms/$scope/sync?cursor=$cursor", null) { data, _ ->
             if (valid(run)) {
@@ -234,17 +145,13 @@ internal class ChatFirebaseStream(
                     if (!valid(run)) return@request
                 }
                 cursor = next
-                overlayEvents.removeAll { it <= cursor }
-                roomEvents.keys.removeAll { it <= cursor }
-                needsRecovery = data.optBoolean("has_more") || recoveryStartedAt != disconnectRevision
                 if (data.optBoolean("has_more") || pending) scheduleDrain()
             }
         }
     }
 
-    private fun liveMessage(record: JSONObject?, eventCursor: Long): JSONObject? {
-        if (record == null || record.optLong("cursor") != eventCursor || !record.isNull("reply_to")
-            || !record.has("sender_id") || !record.has("created_at_iso")) return null
+    private fun liveMessage(record: JSONObject): JSONObject? {
+        if (!record.has("sender_id") || !record.has("created_at_iso")) return null
         return JSONObject().put("id", record.getString("id")).put("room_id", record.getString("room_id"))
             .put("user_id", record.getString("sender_id")).put("display_name", record.getString("sender_name"))
             .put("is_admin", record.optBoolean("sender_is_admin")).put("request_id", record.getString("client_op_id"))
@@ -259,7 +166,7 @@ internal class ChatFirebaseStream(
         val kind = event.optString("kind")
         val id = event.optString("message_id").takeIf { it.toLongOrNull() != null }
         when {
-            kind == "created" && payload != null -> message(payload, overlayEvents.remove(event.optLong("cursor")))
+            kind == "created" && payload != null && id != null && deliveredMessages.add(id) -> message(payload, false)
             kind == "deleted" && payload != null -> message(payload, false)
             kind == "room_invite_status" -> changed("sync", id)
             kind != "read" -> changed(kind, id)
@@ -280,10 +187,6 @@ internal class ChatFirebaseStream(
         observations.clear()
         main.removeCallbacksAndMessages(null)
         online = false; pending = false; draining = false
-        overlayEvents.clear()
-        receivedSnapshot = false
-        accountKeys = null
-        roomEvents.clear(); messages = emptyMap(); needsRecovery = true
     }
 
     override fun close() {

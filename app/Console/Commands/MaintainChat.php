@@ -29,7 +29,7 @@ class MaintainChat extends Command
                 if (! empty($s['content_type']) || ! empty($s['watch_active']) || ($s['expires_at'] ?? PHP_INT_MAX) > now()->valueOf()) {
                     return;
                 }
-                $u = ["rooms/$room/state/active" => false, "rooms/$room/state/can_send" => false, "private_expiries/$room" => null, "room_typing/$room" => null];
+                $u = ["rooms/$room/state/active" => false, "rooms/$room/state/can_send" => false, "private_expiries/$room" => null];
                 $cursor = $chat->store->nextCursor();
                 foreach ($chat->store->get("rooms/$room/members") ?? [] as $uid => $m) {
                     $u['user_account_events/'.$uid.'/'.FirebaseChatStore::key($cursor)] = ['kind' => 'room_state_invalidated', 'cursor' => $cursor];
