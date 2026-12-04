@@ -49,21 +49,21 @@
                 <p>For one purchase, Zo Stream receives INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }} and the content owner receives INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}.</p>
                 @endif
                 <div class="share-totals">
-                    <h3>Verified purchase share totals</h3>
+                    <h3>Recorded purchase share totals</h3>
                     <p>{{ number_format($summary['purchases']) }} purchases · totals follow the selected report period.</p>
-                    <p>Uses verified purchase-time shares. Free grants and duplicate transactions are excluded.</p>
+                    <p>Uses the same recorded shares as owner payments. Older purchases retain the existing pricing basis. Free grants and duplicate transactions are excluded.</p>
                     @forelse($shareTotals as $shares)
                         <article class="share-card">
                             <h4>{{ $shares['currency'] }} · {{ number_format($shares['purchase_count']) }} purchases</h4>
-                            @if($shares['review_count'] ?? 0)<p>{{ $shares['review_count'] }} purchases await original pricing review and are excluded from these totals.</p>@endif
+                            @if($shares['issue_count'] ?? 0)<p>{{ $shares['issue_count'] }} purchases have inconsistent source data and are excluded from these totals.</p>@endif
                             <div class="share-grid">
-                                <div><span>Zo Stream share</span><strong>{{ number_format($shares['zostream_share'], 2) }}</strong><small>Base share {{ number_format($shares['zostream_gross_share'], 2) }} − subscription discounts {{ number_format($shares['subscription_discount'], 2) }}</small></div>
-                                <div><span>Content owner share</span><strong>{{ number_format($shares['content_owner_share'], 2) }}</strong><small>Sum of purchase-time owner shares, rounded per purchase.</small></div>
+                                <div><span>Zo Stream share</span><strong>{{ number_format($shares['zostream_share'], 2) }}</strong><small>Base share {{ number_format($shares['zostream_gross_share'], 2) }} − subscription discounts {{ number_format($shares['subscription_discount'], 2) }}@if($shares['price_adjustment'] ?? 0) + recorded price difference {{ number_format($shares['price_adjustment'], 2) }}@endif</small></div>
+                                <div><span>Content owner share</span><strong>{{ number_format($shares['content_owner_share'], 2) }}</strong><small>Sum of recorded owner shares, rounded per purchase.</small></div>
                             </div>
                             <p class="share-note">Collected {{ $shares['currency'] }} {{ number_format($shares['total_collected'], 2) }} · Available to share after GST and platform fee {{ $shares['currency'] }} {{ number_format($shares['shareable_collected'], 2) }}.</p>
                         </article>
                     @empty
-                        <p class="explain">No verified share totals available in this report period.</p>
+                        <p class="explain">No share totals available in this report period.</p>
                     @endforelse
                 </div>
             @endif

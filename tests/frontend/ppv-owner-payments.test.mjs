@@ -250,37 +250,21 @@ test('schedule settings and report filters have distinct controls and switching 
 });
 
 
-test('historical review confirms original pricing without recording a payment or guessing the current catalog rate', async () => {
+test('legacy settlements are payable directly without a pricing approval step', async () => {
     const state = scheduled(); const writes = [];
-    state.review_rows = [{ id: 5, date: '2026-11-03', source: 'legacy', currency: 'INR', collected_cents: 10000, reason: 'missing_purchase_pricing', reference: 'historic-order' }];
-    state.totals = [{ ...total, earned_cents: 0, paid_cents: 0, balance_cents: 0, review_count: 1 }];
-    state.all_time = state.totals; state.closed_outstanding = [];
-    state.settlements = [{ ...state.settlements[1], closed_at: null, invoice_id: null, review_count: 1, totals: state.totals }];
+    state.all_time = [{ ...state.all_time[0], issue_count: 0, legacy_pricing_count: 2 }];
+    state.data_issues = [];
     globalThis.__ownerApi = async (path, options) => {
-        if (options.method) {
-            writes.push({ path, body: structuredClone(options.body) });
-            state.review_rows = []; state.totals = [{ ...total, earned_cents: 7000, paid_cents: 0, balance_cents: 7000, review_count: 0 }];
-            state.all_time = state.totals;
-            state.settlements = [{ ...state.settlements[0], closed_at: '2026-12-01', invoice_id: 'invoice-one', review_count: 0, totals: state.totals }];
-            return { data: { id: 'review-one' } };
-        }
+        if (options.method) { writes.push(path); return { data: { id: 'paid-one' } }; }
         return { data: structuredClone(state) };
     };
     const { root, app } = await mount();
     try {
-        assert.match(text(root), /purchases need pricing review/); assert.equal(button(root, 'Mark as paid'), undefined);
-        await button(root, 'Review pricing').props.onClick(); await settle();
-        const dialog = find(root, el => el.tag === 'dialog' && el.props['aria-labelledby'] === 'pricing-review-title');
-        assert.equal(dialog.open, true); assert.equal(input(dialog, 'Original PPV base').value, '');
-        input(dialog, 'Original PPV base').props['onUpdate:modelValue']('100.00');
-        input(dialog, 'Owner share %').props['onUpdate:modelValue']('70.00');
-        input(dialog, 'GST amount').props['onUpdate:modelValue']('0');
-        input(dialog, 'Platform fee amount').props['onUpdate:modelValue']('0');
-        input(dialog, 'Evidence / reason').props['onUpdate:modelValue']('Original receipt and owner agreement.');
-        find(dialog, el => el.tag === 'form').props.onSubmit({ preventDefault() {} }); await settle();
-        assert.equal(writes.length, 1); assert.match(writes[0].path, /owner-pricing\/5\/review$/);
-        assert.equal(writes[0].body.owner_share_percent, '70.00'); assert.equal(dialog.open, false);
-        assert.ok(button(root, 'Mark as paid')); assert.match(text(root), /Historical pricing confirmed/);
+        assert.equal(button(root, 'Review pricing'), undefined);
+        assert.doesNotMatch(text(root), /Needs review|Confirm original pricing/);
+        assert.equal(find(root, el => el.props['aria-labelledby'] === 'pricing-review-title'), undefined);
+        await button(root, 'Mark as paid').props.onClick(); await settle();
+        assert.equal(writes.length, 1); assert.match(writes[0], /owner-settlements\/pay$/);
     } finally { app.unmount(); }
 });
 
@@ -288,7 +272,7 @@ test('PPV detail uses the same per-purchase cents as owner payments even when cu
     const originalWindow = globalThis.window;
     globalThis.window = { location: { origin: 'https://example.test' }, dispatchEvent() {} };
     const state = { ...scheduled(), all_time: [{ currency: 'INR', earned_cents: 6, paid_cents: 0, balance_cents: 6,
-        purchase_count: 2, review_count: 0, collected_cents: 10, gst_cents: 0, platform_fee_cents: 0,
+        purchase_count: 2, issue_count: 0, collected_cents: 10, gst_cents: 0, platform_fee_cents: 0,
         zostream_gross_cents: 4, discount_cents: 0, zostream_cents: 4 }], settlements: [], closed_outstanding: [] };
     globalThis.__ownerApi = async path => {
         if (path.includes('/owner-payments?')) return { data: state };

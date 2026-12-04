@@ -104,16 +104,16 @@ class PublicPpvController extends Controller
             });
             if ($start) $rows = $ledger->between($rows, $start->toDateString(), $updatedAt->toDateString());
             $successful = $rows->where('eligible', true);
-            // Counts/collections include genuine purchases awaiting rate review, but never duplicate rows or free grants.
+            // Counts/collections include genuine purchases with legacy pricing, but never duplicate rows or free grants.
             $summary['purchases'] = $successful->count();
             $summary['currencies'] = $successful->groupBy('currency')->map(fn ($rows) => $rows->sum(fn ($r) => json_decode($r->pricing, true)['collected_cents'] ?? 0) / 100)->all();
             $summary['currency_counts'] = $successful->groupBy('currency')->map->count()->all();
             foreach ($ledger->totals($rows) as $total) {
                 $shareTotals[] = ['currency' => $total['currency'], 'purchase_count' => $total['purchase_count'],
-                    'review_count' => $total['review_count'], 'total_collected' => $total['collected_cents'] / 100,
+                    'issue_count' => $total['issue_count'], 'total_collected' => $total['collected_cents'] / 100,
                     'shareable_collected' => ($total['collected_cents'] - $total['gst_cents'] - $total['platform_fee_cents']) / 100,
                     'zostream_gross_share' => $total['zostream_gross_cents'] / 100,
-                    'subscription_discount' => $total['discount_cents'] / 100, 'zostream_share' => $total['zostream_cents'] / 100,
+                    'subscription_discount' => $total['discount_cents'] / 100, 'price_adjustment' => $total['price_adjustment_cents'] / 100, 'zostream_share' => $total['zostream_cents'] / 100,
                     'content_owner_share' => $total['earned_cents'] / 100];
             }
         }

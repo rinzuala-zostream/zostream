@@ -28,11 +28,11 @@ const totalAmountLabel = computed(() => {
     return totals.length > 1 ? 'Multiple currencies' : money(purchaseSummary.value.total_amount, totals[0]?.currency || 'INR');
 });
 const allTimeShareTotals = computed(() => (ownerReport.value?.all_time || []).map(row => ({
-    currency: row.currency, count: row.purchase_count || 0, reviewCount: row.review_count || 0,
+    currency: row.currency, count: row.purchase_count || 0, issueCount: row.issue_count || 0,
     totalCollected: row.collected_cents / 100,
     shareableCollected: (row.collected_cents - row.gst_cents - row.platform_fee_cents) / 100,
     zoGrossShare: row.zostream_gross_cents / 100, subscriptionDiscount: row.discount_cents / 100,
-    zoShare: row.zostream_cents / 100, ownerShare: row.earned_cents / 100,
+    priceAdjustment: (row.price_adjustment_cents || 0) / 100, zoShare: row.zostream_cents / 100, ownerShare: row.earned_cents / 100,
 })));
 async function loadPurchases(page = 1) {
     purchaseLoading.value = true; purchaseError.value = '';
@@ -98,13 +98,13 @@ watch(() => [route.params.type, route.params.id], load);
                 <div v-if="detail.price_breakdown.share_enabled || allTimeShareTotals.length" class="ppv-share-breakdown">
                     <div class="ppv-split-source"><span>Collected amount available for sharing</span><b>{{ money(detail.price_breakdown.shareable_collected_amount) }}</b><small>Customer payment {{ money(detail.price_breakdown.total_collect_amount) }} − GST {{ money(detail.price_breakdown.gst_amount) }} − platform fee {{ money(detail.price_breakdown.platform_fee_amount) }}.</small></div>
                     <div class="ppv-all-time-shares">
-                        <header><div><b>Verified purchase share totals</b><small>Purchase-time shares from the same records used for owner payments. Free grants and duplicate transactions are excluded.</small></div></header>
-                        <p v-if="!ownerReport" class="ppv-no-share-totals">Loading verified share totals…</p><p v-else-if="!allTimeShareTotals.length" class="ppv-no-share-totals">No verified share totals available.</p>
+                        <header><div><b>Recorded purchase share totals</b><small>Uses the same per-purchase shares as owner payments. Older purchases retain the existing pricing basis. Free grants and duplicate transactions are excluded.</small></div></header>
+                        <p v-if="!ownerReport" class="ppv-no-share-totals">Loading share totals…</p><p v-else-if="!allTimeShareTotals.length" class="ppv-no-share-totals">No share totals available.</p>
                         <article v-for="shares in allTimeShareTotals" :key="shares.currency" class="ppv-share-card">
-                            <h3>{{ shares.currency }} · {{ shares.count }} verified purchases</h3><p v-if="shares.reviewCount">{{ shares.reviewCount }} purchases await original pricing review and are excluded from these totals.</p>
+                            <h3>{{ shares.currency }} · {{ shares.count }} purchases</h3><p v-if="shares.issueCount">{{ shares.issueCount }} purchases have inconsistent source data and are excluded from these totals.</p>
                             <div class="ppv-share-results">
-                                <section><span>Zo Stream share</span><b>{{ money(shares.zoShare, shares.currency) }}</b><small>Base share {{ money(shares.zoGrossShare, shares.currency) }} − subscription discounts {{ money(shares.subscriptionDiscount, shares.currency) }}</small></section>
-                                <section><span>Content owner share</span><b>{{ money(shares.ownerShare, shares.currency) }}</b><small>Sum of purchase-time owner shares, rounded per purchase</small></section>
+                                <section><span>Zo Stream share</span><b>{{ money(shares.zoShare, shares.currency) }}</b><small>Base share {{ money(shares.zoGrossShare, shares.currency) }} − subscription discounts {{ money(shares.subscriptionDiscount, shares.currency) }}<template v-if="shares.priceAdjustment"> + recorded price difference {{ money(shares.priceAdjustment, shares.currency) }}</template></small></section>
+                                <section><span>Content owner share</span><b>{{ money(shares.ownerShare, shares.currency) }}</b><small>Sum of recorded owner shares, rounded per purchase</small></section>
                             </div>
                             <small class="ppv-share-collected">Collected {{ money(shares.totalCollected, shares.currency) }} · Available for sharing after GST and platform fee {{ money(shares.shareableCollected, shares.currency) }}</small>
                         </article>

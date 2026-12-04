@@ -361,7 +361,6 @@ Route::prefix('v4')
                     Route::get('/catalog/ppv/owner-invoices/{invoiceId}/pdf', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'invoice'])->whereUuid('invoiceId');
                     Route::get('/catalog/ppv/{type}/{id}/owner-payments', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'index']);
                     Route::put('/catalog/ppv/{type}/{id}/owner-schedule', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'configure']);
-                    Route::post('/catalog/ppv/{type}/{id}/owner-pricing/{earningId}/review', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'reviewPricing'])->whereNumber('earningId');
                     Route::post('/catalog/ppv/{type}/{id}/owner-settlements/pay', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'markPaid']);
                     Route::post('/catalog/ppv/{type}/{id}/owner-payments', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'storePayment']);
                     Route::post('/catalog/ppv/{type}/{id}/owner-invoices', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'storeInvoice']);

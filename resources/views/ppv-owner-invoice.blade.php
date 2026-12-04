@@ -16,7 +16,7 @@ Issued: {{ $statement['issued_at'] }} · {{ $statement['sales_count'] }} sale re
 </tbody></table>
 @if($live)
 <h2>Current settlement status</h2>
-@if(collect($live['totals'])->sum('review_count') > 0)<p>Original pricing needs review. Totals are provisional and payment is blocked for the affected period.</p>@endif
+@if(collect($live['totals'])->sum('issue_count') > 0)<p>Some source payment data is inconsistent. Totals are incomplete for the affected period.</p>@endif
 <p class="muted">Updated {{ now('Asia/Kolkata')->format('Y-m-d H:i') }} (India time). Later sales/refunds are shown as adjustments to the original invoice amount.</p>
 <table><thead><tr><th>Currency</th><th class="money">Current owner share</th><th class="money">Paid</th><th class="money">Outstanding</th><th>Status</th></tr></thead><tbody>
 @foreach($live['totals'] as $total)

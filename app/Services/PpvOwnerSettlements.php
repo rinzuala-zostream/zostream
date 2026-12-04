@@ -103,10 +103,10 @@ class PpvOwnerSettlements
                 unset($p->invoice_snapshot);
                 // A generated record is never marked paid merely because its amount is zero.
                 $totals = collect($p->totals);
-                $p->review_count = (int) $totals->sum('review_count');
+                $p->issue_count = (int) $totals->sum('issue_count');
                 $p->status = 'Unpaid';
-                if ($p->review_count > 0) {
-                    $p->status = 'Needs review';
+                if ($p->issue_count > 0) {
+                    $p->status = 'Data issue';
                 } elseif ($totals->contains(fn ($t) => $t['balance_cents'] < 0)) {
                     $p->status = 'Credit';
                 } elseif ($totals->isNotEmpty() && $totals->every(fn ($t) => $t['balance_cents'] === 0) && $totals->sum('paid_cents') > 0) {
@@ -114,7 +114,7 @@ class PpvOwnerSettlements
                 } elseif ($totals->contains(fn ($t) => $t['paid_cents'] > 0)) {
                     $p->status = 'Partially paid';
                 }
-                $p->totals = $totals->map(fn ($t) => $t['earned_cents'] === 0 && $t['paid_cents'] === 0 && $t['review_count'] === 0 ? [...$t, 'status' => 'Unpaid'] : $t)->all();
+                $p->totals = $totals->map(fn ($t) => $t['earned_cents'] === 0 && $t['paid_cents'] === 0 && $t['issue_count'] === 0 ? [...$t, 'status' => 'Unpaid'] : $t)->all();
 
                 return $p;
             });
@@ -125,7 +125,7 @@ class PpvOwnerSettlements
         $earnings = $this->ledger->earnings($scope);
         $periods = $this->periods($scope, $earnings);
         $outstanding = collect();
-        foreach ($periods->whereNotNull('closed_at')->where('review_count', 0)->groupBy('owner_name') as $owner => $ownerPeriods) {
+        foreach ($periods->whereNotNull('closed_at')->where('issue_count', 0)->groupBy('owner_name') as $owner => $ownerPeriods) {
             $rows = $earnings->filter(fn ($r) => $ownerPeriods->contains(fn ($p) => $r->earned_on !== null && $r->earned_on >= $p->starts_on && $r->earned_on <= $p->ends_on));
             foreach ($this->ledger->totals($rows) as $total) {
                 $outstanding->push([...$total, 'owner_name' => (string) $owner]);
@@ -152,7 +152,7 @@ class PpvOwnerSettlements
         $owners = $periods->pluck('owner_name')->unique();
         abort_unless($owners->count() === 1, 422, 'Pay each content owner separately.');
         $rows = $earnings->where('currency', $data['currency'])->filter(fn ($r) => $periods->contains(fn ($p) => $r->earned_on !== null && $r->earned_on >= $p->starts_on && $r->earned_on <= $p->ends_on));
-        $this->ledger->assertReviewed($rows);
+        $this->ledger->assertPayable($rows);
         // Do not silently offset an older refund against a different unpaid invoice.
         abort_if($rows->contains(fn ($r) => $r->due < $r->paid), 409, 'A refund credit needs reconciliation before these periods can be marked paid.');
         $amount = (int) $rows->sum('due') - (int) $rows->sum('paid');

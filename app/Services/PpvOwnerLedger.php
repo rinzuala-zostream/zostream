@@ -97,7 +97,7 @@ class PpvOwnerLedger
         return is_array($decoded) ? $decoded : [];
     }
 
-    /** Import only purchase-time/reviewed prices; never substitute the current catalog rate for history. */
+    /** Use captured prices first, then freeze the established legacy calculation on first import. */
     public function sync(array $scope): void
     {
         $columns = [];
@@ -167,18 +167,25 @@ class PpvOwnerLedger
             $candidates->push($this->decode(($existing[$r['key']] ?? null)?->pricing));
             $candidates->push($r['snapshot']);
         }
-        foreach ($candidates->sortBy(fn ($p) => ($p['origin'] ?? '') === 'historical_review' ? 0 : 1) as $candidate) {
+        foreach ($candidates->sortBy(fn ($p) => match ($p['origin'] ?? '') {
+            'historical_review' => 0, 'checkout' => 1, 'legacy_ledger' => 2, 'legacy_catalog' => 3, default => 4
+        }) as $candidate) {
             if ($pricingService->valid($candidate, $type, (int) $item->num, $canonical['currency'], $canonical['collected'])) {
                 $pricing = $candidate;
                 break;
             }
         }
-        $verifiedPrices = $candidates->filter(fn ($p) => $pricingService->valid($p, $type, (int) $item->num, $canonical['currency'], $canonical['collected']));
+        if (! $pricing && ! $canonical['free']) {
+            $pricing = $pricingService->legacyBasis($item, $type, $canonical['currency'], $canonical['collected'],
+                $this->decode(($existing[$canonical['key']] ?? null)?->pricing));
+        }
+        $verifiedPrices = $candidates->filter(fn ($p) => in_array($p['origin'] ?? '', ['checkout', 'historical_review'], true)
+            && $pricingService->valid($p, $type, (int) $item->num, $canonical['currency'], $canonical['collected']));
         $priceConflict = $verifiedPrices->map(fn ($p) => json_encode([$p['base_cents'], $p['owner_percent_bps'], $p['gst_cents'], $p['platform_fee_cents'], $p['share_enabled']]))->unique()->count() > 1;
         $conflicting = $priceConflict || $rows->map(fn ($r) => $r['currency'].':'.$r['collected'])->unique()->count() > 1;
         $reviewed = ($pricing['origin'] ?? '') === 'historical_review';
         $reason = $active && ! $canonical['free'] ? (
-            $ambiguous ? 'ambiguous_transaction' : ($conflicting && ! $reviewed ? 'transaction_amount_conflict' : (! $pricing ? 'missing_purchase_pricing' : null))
+            $ambiguous ? 'ambiguous_transaction' : ($conflicting && ! $reviewed ? 'transaction_amount_conflict' : (! $pricing ? 'pricing_unavailable' : null))
         ) : null;
         foreach ($rows as $r) {
             $duplicate = $r['key'] !== $canonical['key'];
@@ -205,9 +212,9 @@ class PpvOwnerLedger
         }
     }
 
-    public function assertReviewed(Collection $rows): void
+    public function assertPayable(Collection $rows): void
     {
-        abort_if($rows->contains(fn ($r) => $r->eligible && $r->review_reason !== null), 409, 'Purchase-time pricing must be reviewed before recording payments or issuing an invoice for this period.');
+        abort_if($rows->contains(fn ($r) => $r->eligible && $r->review_reason !== null), 409, 'Payment data is inconsistent. Correct its recorded amount, currency or pricing before paying this period.');
     }
 
     public function earnings(array $scope): Collection
@@ -243,16 +250,17 @@ class PpvOwnerLedger
             $paid = (int) $rows->sum('paid');
 
             $pending = $rows->filter(fn ($r) => $r->eligible && $r->review_reason !== null)->count();
-            $verified = $rows->filter(fn ($r) => $r->eligible && $r->review_reason === null && (int) $r->snapshot_version === 1);
-            $snapshots = $verified->map(fn ($r) => $this->decode($r->pricing));
+            $priced = $rows->filter(fn ($r) => $r->eligible && $r->review_reason === null && (int) $r->snapshot_version === 1);
+            $snapshots = $priced->map(fn ($r) => $this->decode($r->pricing));
 
             return ['currency' => $currency, 'earned_cents' => $due, 'paid_cents' => $paid,
-                'balance_cents' => $due - $paid, 'review_count' => $pending, 'purchase_count' => $verified->count(),
+                'balance_cents' => $due - $paid, 'issue_count' => $pending, 'purchase_count' => $priced->count(),
+                'legacy_pricing_count' => $snapshots->filter(fn ($p) => in_array($p['origin'] ?? '', ['legacy_ledger', 'legacy_catalog'], true))->count(),
                 'collected_cents' => (int) $snapshots->sum('collected_cents'), 'gst_cents' => (int) $snapshots->sum('gst_cents'),
                 'platform_fee_cents' => (int) $snapshots->sum('platform_fee_cents'),
                 'zostream_gross_cents' => (int) $snapshots->sum('zostream_gross_cents'),
-                'discount_cents' => (int) $snapshots->sum('discount_cents'), 'zostream_cents' => (int) $snapshots->sum('zostream_cents'),
-                'status' => $pending ? 'Needs review' : ($paid > $due ? 'Credit' : ($due === $paid ? 'Paid' : ($paid ? 'Partially paid' : 'Unpaid')))];
+                'discount_cents' => (int) $snapshots->sum('discount_cents'), 'price_adjustment_cents' => (int) $snapshots->sum('price_adjustment_cents'), 'zostream_cents' => (int) $snapshots->sum('zostream_cents'),
+                'status' => $pending ? 'Data issue' : ($paid > $due ? 'Credit' : ($due === $paid ? 'Paid' : ($paid ? 'Partially paid' : 'Unpaid')))];
         })->values()->all();
     }
 
@@ -297,7 +305,7 @@ class PpvOwnerLedger
             'totals' => $statement['totals'], 'all_time' => $this->totals($all),
             'periods' => $periods, 'payments' => $statement['payments'], 'invoices' => $invoices,
             'undated_count' => $all->filter(fn ($r) => $r->eligible && $r->earned_on === null)->count(),
-            'review_rows' => $all->filter(fn ($r) => $r->eligible && $r->review_reason !== null)->map(function ($r) {
+            'data_issues' => $all->filter(fn ($r) => $r->eligible && $r->review_reason !== null)->map(function ($r) {
                 $p = $this->decode($r->pricing);
 
                 return ['id' => $r->id, 'date' => $r->earned_on, 'source' => $r->source, 'currency' => $r->currency,
