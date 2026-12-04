@@ -6,7 +6,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 class PpvOwnerSettlements
 {
@@ -31,6 +30,19 @@ class PpvOwnerSettlements
             return;
         }
         $today = CarbonImmutable::now(PpvOwnerLedger::TIMEZONE)->startOfDay();
+        $rows = $this->ledger->earnings($scope);
+        $firstSale = $rows->whereNotNull('earned_on')->filter(fn ($row) => $row->earned_on <= $today->toDateString())->min('earned_on');
+        if ($firstSale === null) {
+            return;
+        }
+        if ($schedule->next_start === null) {
+            $start = CarbonImmutable::parse($firstSale, PpvOwnerLedger::TIMEZONE);
+            $start = $schedule->cadence === 'weekly' ? $start->startOfWeek() : $start->startOfMonth();
+            $schedule->starts_on = $schedule->next_start = $start->toDateString();
+            DB::table('ppv_owner_schedules')->where('scope_key', $schedule->scope_key)->update([
+                'starts_on' => $schedule->starts_on, 'next_start' => $schedule->next_start, 'updated_at' => now(),
+            ]);
+        }
         $next = CarbonImmutable::parse($schedule->next_start, PpvOwnerLedger::TIMEZONE);
         while ($next->lte($today)) {
             $end = $schedule->cadence === 'weekly' ? $next->endOfWeek() : $next->endOfMonth();
@@ -43,7 +55,6 @@ class PpvOwnerSettlements
             $next = $end->addDay()->startOfDay();
         }
         DB::table('ppv_owner_schedules')->where('scope_key', $schedule->scope_key)->update(['next_start' => $next->toDateString()]);
-        $rows = $this->ledger->earnings($scope);
         $open = DB::table('ppv_owner_periods')->where('scope_key', $schedule->scope_key)->whereNull('closed_at')
             ->where('ends_on', '<', $today->toDateString())->orderBy('starts_on')->get();
         foreach ($open as $period) {
@@ -61,21 +72,14 @@ class PpvOwnerSettlements
     {
         $this->refresh($scope);
         $existing = $this->schedule($scope);
-        $today = CarbonImmutable::now(PpvOwnerLedger::TIMEZONE);
         if ($existing) {
-            if (isset($data['starts_on']) && $data['starts_on'] !== $existing->starts_on) {
-                throw ValidationException::withMessages(['starts_on' => 'The first period is already recorded. Schedule changes apply after the current period ends.']);
-            }
             DB::table('ppv_owner_schedules')->where('scope_key', $existing->scope_key)->update([
                 'cadence' => $data['cadence'], 'owner_name' => trim($data['owner_name']), 'updated_at' => now(),
             ]);
         } else {
-            $firstSale = $this->ledger->earnings($scope)->whereNotNull('earned_on')->min('earned_on');
-            $start = CarbonImmutable::parse($data['starts_on'] ?? $firstSale ?? $today->toDateString(), PpvOwnerLedger::TIMEZONE);
-            $start = $data['cadence'] === 'weekly' ? $start->startOfWeek() : $start->startOfMonth();
             DB::table('ppv_owner_schedules')->insert([
                 'scope_key' => $this->key($scope), 'cadence' => $data['cadence'], 'owner_name' => trim($data['owner_name']),
-                'starts_on' => $start->toDateString(), 'next_start' => $start->toDateString(),
+                'starts_on' => null, 'next_start' => null,
                 'created_by' => $actor, 'created_at' => now(), 'updated_at' => now(),
             ]);
         }

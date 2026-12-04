@@ -98,7 +98,6 @@ class AdminPpvOwnerController extends Controller
     {
         $data = $request->validate([
             'cadence' => 'required|in:weekly,monthly', 'owner_name' => 'required|string|max:255',
-            'starts_on' => 'sometimes|date_format:Y-m-d|before_or_equal:'.now(PpvOwnerLedger::TIMEZONE)->toDateString(),
         ]);
 
         return $this->ledger->locked($type, $id, function ($scope) use ($request, $data) {

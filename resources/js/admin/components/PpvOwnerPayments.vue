@@ -8,7 +8,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata',
 const group = ref('monthly');
 const anchor = ref(today());
 const ownerName = ref('');
-const cadence = ref('monthly'); const scheduleStart = ref(today()); const paidOn = ref(today());
+const cadence = ref('monthly'); const paidOn = ref(today());
 const paymentRange = ref(null); const paymentChoices = ref([]);
 const paidRequests = new Map();
 let hydrated = false;
@@ -48,7 +48,6 @@ async function load() {
                 hydrated = true;
                 ownerName.value = response.data.schedule?.owner_name || '';
                 cadence.value = response.data.schedule?.cadence || 'monthly';
-                scheduleStart.value = response.data.schedule?.starts_on || response.data.first_earned_on || today();
                 if (response.data.schedule) group.value = response.data.schedule.cadence;
             }
         }
@@ -84,9 +83,8 @@ async function saveSchedule() {
     busy.value = true; error.value = ''; message.value = '';
     try {
         const body = { cadence: cadence.value, owner_name: ownerName.value };
-        if (!report.value?.schedule) body.starts_on = scheduleStart.value;
         const { data } = await api(`${endpoint.value}/owner-schedule`, { method: 'PUT', body });
-        ownerName.value = data.owner_name; cadence.value = data.cadence; scheduleStart.value = data.starts_on;
+        ownerName.value = data.owner_name; cadence.value = data.cadence;
         if (group.value !== data.cadence) { group.value = data.cadence; await nextTick(); }
         else await load();
         message.value = 'Schedule saved. Settlement periods and completed-period invoices are created automatically.';
@@ -136,10 +134,9 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
             <form class="schedule-form" @submit.prevent="saveSchedule">
                 <label>Content owner / payee<input v-model="ownerName" required maxlength="255" :disabled="busy" placeholder="Owner or company name"></label>
                 <label>Payment schedule<select v-model="cadence" :disabled="busy"><option value="weekly">Weekly · Monday to Sunday</option><option value="monthly">Monthly · Calendar month</option></select></label>
-                <label>First period containing<input v-model="scheduleStart" type="date" :max="today()" :disabled="busy || !!report?.schedule" required></label>
                 <button class="admin-primary" :disabled="busy || loading">{{ report?.schedule ? 'Save schedule' : 'Start automatic records' }}</button>
             </form>
-            <p class="invoice-note">Every period is recorded automatically. Completed periods receive an invoice and remain unpaid until a payment is recorded. Schedule changes apply after the current period ends.</p>
+            <p class="invoice-note">Records start automatically from the week or month of the first successful PPV purchase. Completed periods receive an invoice and remain unpaid until a payment is recorded. Schedule changes apply after the current period ends.</p>
         </details>
         <div class="owner-toolbar">
             <div class="period-tabs" aria-label="Settlement period"><button v-for="value in ['weekly','monthly']" :key="value" :aria-pressed="group === value" :disabled="busy" @click="group = value">{{ value === 'weekly' ? 'Weekly' : 'Monthly' }}</button></div>
@@ -152,6 +149,7 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
         <template v-else-if="report">
             <p v-if="!report.share_configured" class="owner-notice">Some content has no owner share configured. New earnings are recorded only for content with revenue sharing enabled.</p>
             <p v-if="report.undated_count" class="owner-notice">{{ report.undated_count }} sale records have no payment or creation date. They appear in all-time totals but cannot be assigned to a weekly or monthly period.</p>
+            <p v-if="report.schedule && !report.schedule.starts_on" class="owner-notice" role="status">Schedule saved. Waiting for the first successful PPV purchase before creating period records and invoices.</p>
             <div v-if="!report.totals.length" class="admin-empty">No owner earnings for this period. Choose another period to see earlier balances.</div>
             <article v-for="total in report.totals" :key="total.currency" class="owner-currency">
                 <div class="currency-heading"><b>{{ total.currency }}</b><span class="settlement-status" :data-status="total.status">{{ total.status }}</span></div>

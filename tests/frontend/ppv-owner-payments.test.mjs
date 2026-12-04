@@ -128,7 +128,7 @@ const scheduled = () => {
     };
 };
 
-test('saving the schedule persists the owner, cadence and first period instead of only changing a view filter', async () => {
+test('saving the schedule sends only owner and cadence so the server derives the start from the first purchase', async () => {
     let configured = false; const writes = [];
     globalThis.__ownerApi = async (path, options) => {
         if (options.method === 'PUT') { writes.push(options.body); configured = true; return { data: { cadence: 'weekly', owner_name: 'Studio One', starts_on: '2026-11-02' } }; }
@@ -138,11 +138,11 @@ test('saving the schedule persists the owner, cadence and first period instead o
     try {
         input(root, 'Content owner / payee').props['onUpdate:modelValue']('Studio One');
         input(root, 'Payment schedule').props['onUpdate:modelValue']('weekly');
-        input(root, 'First period containing').props['onUpdate:modelValue']('2026-11-03');
         find(root, el => el.tag === 'form' && text(el).includes('Start automatic records')).props.onSubmit({ preventDefault() {} }); await settle();
-        assert.deepEqual(writes, [{ cadence: 'weekly', owner_name: 'Studio One', starts_on: '2026-11-03' }]);
+        assert.deepEqual(writes, [{ cadence: 'weekly', owner_name: 'Studio One' }]);
         assert.match(text(root), /Weekly schedule · Studio One/);
-        assert.equal(input(root, 'First period containing').props.disabled, true);
+        assert.doesNotMatch(text(root), /First period containing/);
+        assert.match(text(root), /first successful PPV purchase/);
         assert.match(text(root), /Schedule saved/);
     } finally { app.unmount(); }
 });
@@ -204,5 +204,18 @@ test('pay all retries with the same request key and clears completed unpaid peri
         assert.equal(button(root, 'Pay all outstanding'), undefined);
         assert.equal(button(root, 'Mark as paid'), undefined);
         assert.match(text(root), /In progress/); assert.match(text(root), /All outstanding periods/);
+    } finally { app.unmount(); }
+});
+
+
+test('a saved schedule without purchases displays a waiting state without invented periods', async () => {
+    globalThis.__ownerApi = async () => ({ data: { ...structuredClone(report),
+        schedule: { cadence: 'monthly', owner_name: 'Content Owner', starts_on: null, next_start: null },
+        totals: [], all_time: [], settlements: [], closed_outstanding: [], invoices: [] } });
+    const { root, app } = await mount();
+    try {
+        assert.match(text(root), /Waiting for the first successful PPV purchase/);
+        assert.equal(button(root, 'Mark as paid'), undefined);
+        assert.equal(button(root, 'Pay all outstanding'), undefined);
     } finally { app.unmount(); }
 });

@@ -81,6 +81,7 @@ class PpvOwnerPaymentsTest extends TestCase
         }
         (require database_path('migrations/2026_12_04_000001_create_ppv_owner_ledger.php'))->up();
         (require database_path('migrations/2026_12_04_000002_create_ppv_owner_settlement_schedule.php'))->up();
+        (require database_path('migrations/2026_12_04_000003_allow_ppv_owner_schedule_to_wait_for_first_purchase.php'))->up();
         DB::table('movie')->insert(['num' => 10, 'id' => 'movie-one', 'title' => 'PPV movie']);
         $this->withHeaders(['Authorization' => 'Bearer owner-admin-token', 'X-Client-Platform' => 'admin', 'X-Client-Version' => 'test']);
     }
@@ -378,14 +379,35 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->assertSame(1, DB::table('ppv_owner_invoices')->count());
     }
 
-    public function test_zero_earning_periods_are_still_recorded_and_never_automatically_marked_paid(): void
+    public function test_schedule_waits_for_first_successful_purchase_then_catches_up_from_its_month(): void
     {
-        $this->configureSchedule(start: '2026-10-01');
+        $this->sale('2026-10-03', ['status' => 'pending']);
+        $this->configureSchedule();
         $report = $this->report();
-        $this->assertCount(3, $report['settlements']);
+        $this->assertNull($report['schedule']['starts_on']);
+        $this->assertNull($report['schedule']['next_start']);
+        $this->assertCount(0, $report['settlements']);
+        $this->artisan('ppv:owner-settlements')->assertSuccessful();
+        $this->assertSame(0, DB::table('ppv_owner_invoices')->count());
+        $this->sale('2026-11-12');
+        $this->artisan('ppv:owner-settlements')->assertSuccessful();
+        $report = $this->report();
+        $this->assertSame('2026-11-01', $report['schedule']['starts_on']);
+        $this->assertCount(2, $report['settlements']);
         $this->assertTrue(collect($report['settlements'])->every(fn ($p) => $p['status'] === 'Unpaid'));
-        $this->assertSame(2, DB::table('ppv_owner_invoices')->count());
+        $this->assertSame(1, DB::table('ppv_owner_invoices')->count());
         $this->assertSame(0, DB::table('ppv_owner_payments')->count());
+    }
+
+    public function test_first_purchase_week_is_used_even_if_an_old_client_submits_another_start_date(): void
+    {
+        $this->sale('2026-10-03', ['status' => 'failed']);
+        $this->sale('2026-11-11');
+        $this->configureSchedule('weekly', start: '2026-10-01');
+        $report = $this->report();
+        $this->assertSame('2026-11-09', $report['schedule']['starts_on']);
+        $this->assertTrue(collect($report['settlements'])->every(fn ($p) => $p['starts_on'] >= '2026-11-09'));
+        $this->assertSame(7000, $report['all_time'][0]['earned_cents']);
     }
 
     public function test_scheduled_payment_keeps_currencies_separate(): void
