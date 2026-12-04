@@ -488,7 +488,7 @@ class SubscriptionController extends Controller
                 $startAt = now();
                 $endAt = $startAt->copy()->addDays(7); // default 7-day PPV
 
-                $payment = PaymentHistory::create([
+                $payment = new PaymentHistory([
                     'subscription_id' => null,
                     'user_id' => $request->user_id,
                     'movie_id' => $request->movie_id, // 🔥 important
@@ -509,6 +509,11 @@ class SubscriptionController extends Controller
                         'device_type' => $request->device_type ?? 'mobile',
                     ],
                 ]);
+
+                if (\Illuminate\Support\Facades\Schema::hasColumn('n_payment_histories', 'ppv_pricing_snapshot')) {
+                    $payment->ppv_pricing_snapshot = $request->attributes->get('ppv_pricing_snapshot');
+                }
+                $payment->save();
 
                 DB::commit();
 

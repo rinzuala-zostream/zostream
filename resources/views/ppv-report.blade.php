@@ -43,24 +43,27 @@
             </dl>
             <p class="explain">Total customer price = PPV base + GST + platform fee. Revenue share excludes GST and platform fee.</p>
             <div class="shareable-amount"><div><span>Collected amount available for sharing</span><small>Customer payment INR {{ number_format($content['price_breakdown']['total_collect_amount'], 2) }} − GST INR {{ number_format($content['price_breakdown']['gst_amount'], 2) }} − platform fee INR {{ number_format($content['price_breakdown']['platform_fee_amount'], 2) }}.</small></div><strong>INR {{ number_format($content['price_breakdown']['shareable_collected_amount'], 2) }}</strong></div>
-            @if($content['price_breakdown']['share_enabled'])
+            @if($content['price_breakdown']['share_enabled'] || count($shareTotals))
+                @if($content['price_breakdown']['share_enabled'])
                 <p>The content owner share is calculated from the original PPV base. Any subscription discount is deducted from Zo Stream's share. GST and platform fee are excluded.</p>
                 <p>For one purchase, Zo Stream receives INR {{ number_format($content['price_breakdown']['zostream_share_amount'], 2) }} and the content owner receives INR {{ number_format($content['price_breakdown']['content_owner_share_amount'], 2) }}.</p>
+                @endif
                 <div class="share-totals">
-                    <h3>Share totals from all successful purchases</h3>
+                    <h3>Verified purchase share totals</h3>
                     <p>{{ number_format($summary['purchases']) }} purchases · totals follow the selected report period.</p>
-                    <p>Estimated from recorded payments using the current PPV price and fee settings; past price changes can affect these totals.</p>
+                    <p>Uses verified purchase-time shares. Free grants and duplicate transactions are excluded.</p>
                     @forelse($shareTotals as $shares)
                         <article class="share-card">
                             <h4>{{ $shares['currency'] }} · {{ number_format($shares['purchase_count']) }} purchases</h4>
+                            @if($shares['review_count'] ?? 0)<p>{{ $shares['review_count'] }} purchases await original pricing review and are excluded from these totals.</p>@endif
                             <div class="share-grid">
-                                <div><span>Zo Stream share · {{ number_format($content['price_breakdown']['zostream_share_percent'], 2) }}%</span><strong>{{ number_format($shares['zostream_share'], 2) }}</strong><small>Base share {{ number_format($shares['zostream_gross_share'], 2) }} − subscription discounts {{ number_format($shares['subscription_discount'], 2) }}</small></div>
-                                <div><span>Content owner share · {{ number_format($content['price_breakdown']['content_owner_share_percent'], 2) }}%</span><strong>{{ number_format($shares['content_owner_share'], 2) }}</strong><small>Current original PPV base × purchase count.</small></div>
+                                <div><span>Zo Stream share</span><strong>{{ number_format($shares['zostream_share'], 2) }}</strong><small>Base share {{ number_format($shares['zostream_gross_share'], 2) }} − subscription discounts {{ number_format($shares['subscription_discount'], 2) }}</small></div>
+                                <div><span>Content owner share</span><strong>{{ number_format($shares['content_owner_share'], 2) }}</strong><small>Sum of purchase-time owner shares, rounded per purchase.</small></div>
                             </div>
                             <p class="share-note">Collected {{ $shares['currency'] }} {{ number_format($shares['total_collected'], 2) }} · Available to share after GST and platform fee {{ $shares['currency'] }} {{ number_format($shares['shareable_collected'], 2) }}.</p>
                         </article>
                     @empty
-                        <p class="explain">No completed purchases in this report period.</p>
+                        <p class="explain">No verified share totals available in this report period.</p>
                     @endforelse
                 </div>
             @endif

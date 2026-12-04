@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V4;
 use App\Http\Controllers\Controller;
 use App\Services\PpvOwnerLedger;
 use App\Services\PpvOwnerSettlements;
+use App\Services\PpvPurchasePricing;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -61,6 +62,7 @@ class AdminPpvOwnerController extends Controller
             }
             $this->settlements->refresh($scope);
             $rows = $this->ledger->between($this->ledger->earnings($scope), $data['start'], $data['end'])->where('currency', $data['currency']);
+            $this->ledger->assertReviewed($rows);
             $balance = (int) $rows->sum('due') - (int) $rows->sum('paid');
             if ($amount > $balance) {
                 throw ValidationException::withMessages(['amount' => 'Payment exceeds the outstanding owner share for this period and currency.']);
@@ -85,6 +87,7 @@ class AdminPpvOwnerController extends Controller
                 return response()->json(['data' => ['id' => $existing->id, 'number' => $existing->number]]);
             }
             $this->settlements->refresh($scope);
+            $this->ledger->assertReviewed($this->ledger->between($this->ledger->earnings($scope), $data['start'], $data['end']));
             $report = $this->ledger->report($scope, $data['start'], $data['end'], $data['group'] ?? 'monthly');
             $invoice = $this->settlements->issueInvoice($scope, $data['start'], $data['end'], $data['owner_name'],
                 $data['request_id'], $hash, (string) $request->input('auth_user_id'), $report,
@@ -132,6 +135,44 @@ class AdminPpvOwnerController extends Controller
                 'note' => $data['mode'] === 'all' ? 'Marked all outstanding settlement periods as paid.' : 'Marked settlement period as paid.'];
 
             return $this->writePayment($request, $payment, $payable['amount'], $payable['rows'], $hash);
+        });
+    }
+
+    public function reviewPricing(Request $request, string $type, string $id, int $earningId)
+    {
+        $money = ['required', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/D'];
+        $data = $request->validate(['request_id' => 'required|uuid', 'base_amount' => $money,
+            'owner_share_percent' => ['required', 'numeric', 'between:0,100', 'regex:/^\d{1,3}(?:\.\d{1,2})?$/D'],
+            'gst_amount' => $money, 'platform_fee_amount' => $money, 'note' => 'required|string|max:2000']);
+
+        return $this->ledger->locked($type, $id, function ($scope) use ($request, $data, $earningId) {
+            $hash = $this->fingerprint($scope, [...$data, 'earning_id' => $earningId]);
+            $existing = DB::table('ppv_owner_pricing_reviews')->where('request_id', $data['request_id'])->first();
+            if ($existing) {
+                abort_unless(hash_equals($existing->request_hash, $hash), 409, 'This request was already used for another pricing review.');
+
+                return response()->json(['data' => ['id' => $existing->id]]);
+            }
+            $this->ledger->sync($scope);
+            $row = $this->ledger->earnings($scope)->firstWhere('id', $earningId);
+            abort_unless($row, 404);
+            abort_unless($row->eligible && $row->excluded_reason === null && $row->review_reason !== null, 409, 'This purchase does not need a historical pricing review.');
+            abort_if($row->review_reason === 'ambiguous_transaction', 409, 'Correct the missing payment gateway before reviewing this transaction.');
+            $previous = json_decode($row->pricing, true);
+            $pricing = app(PpvPurchasePricing::class)->make($row->content_type, (int) $row->content_num, $row->currency,
+                $this->ledger->cents($data['base_amount']), $this->ledger->cents($data['owner_share_percent']),
+                $this->ledger->cents($data['gst_amount']), $this->ledger->cents($data['platform_fee_amount']),
+                $previous['collected_cents'], true, 'historical_review');
+            $reviewId = DB::table('ppv_owner_pricing_reviews')->insertGetId([
+                'earning_id' => $row->id, 'request_id' => $data['request_id'], 'request_hash' => $hash,
+                'before' => $row->pricing, 'after' => json_encode($pricing, JSON_THROW_ON_ERROR),
+                'note' => $data['note'], 'created_by' => (string) $request->input('auth_user_id'), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('ppv_owner_earnings')->where('id', $row->id)->update(['pricing' => json_encode($pricing, JSON_THROW_ON_ERROR),
+                'amount_cents' => $pricing['owner_cents'], 'snapshot_version' => 1, 'review_reason' => null, 'updated_at' => now()]);
+            $this->settlements->refresh($scope);
+
+            return response()->json(['data' => ['id' => $reviewId]], 201);
         });
     }
 

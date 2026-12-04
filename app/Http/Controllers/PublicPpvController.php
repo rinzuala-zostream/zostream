@@ -8,6 +8,7 @@ use App\Models\New\PaymentHistory;
 use App\Models\New\Season;
 use App\Models\PPVPaymentModel;
 use App\Services\PpvPricingService;
+use App\Services\PpvOwnerLedger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -95,26 +96,25 @@ class PublicPpvController extends Controller
 
         $content = $this->presentation($item, $type);
         $shareTotals = [];
-        $pricing = $content['price_breakdown'];
-        if ($pricing && $pricing['share_enabled']) {
-            $feesPerPurchase = (float) $pricing['gst_amount'] + (float) $pricing['platform_fee_amount'];
-            foreach ($summary['currencies'] as $currency => $collected) {
-                $count = (int) ($summary['currency_counts'][$currency] ?? 0);
-                $shareableCollected = max(0, (float) $collected - $feesPerPurchase * $count);
-                $baseTotal = (float) $pricing['share_basis_amount'] * $count;
-                $zoGrossShare = round($baseTotal * (float) $pricing['zostream_share_percent'] / 100, 2);
-                $ownerShare = round($baseTotal * (float) $pricing['content_owner_share_percent'] / 100, 2);
-                $zoShare = round($shareableCollected - $ownerShare, 2);
-                $shareTotals[] = [
-                    'currency' => $currency,
-                    'purchase_count' => $count,
-                    'total_collected' => round((float) $collected, 2),
-                    'shareable_collected' => round($shareableCollected, 2),
-                    'zostream_gross_share' => $zoGrossShare,
-                    'subscription_discount' => round($zoGrossShare - $zoShare, 2),
-                    'zostream_share' => $zoShare,
-                    'content_owner_share' => $ownerShare,
-                ];
+        if (Schema::hasColumn('ppv_owner_earnings', 'snapshot_version')) {
+            $ledger = app(PpvOwnerLedger::class);
+            $rows = $ledger->locked($type, (string) $item->id, function ($scope) use ($ledger) {
+                $ledger->sync($scope);
+                return $ledger->earnings($scope);
+            });
+            if ($start) $rows = $ledger->between($rows, $start->toDateString(), $updatedAt->toDateString());
+            $successful = $rows->where('eligible', true);
+            // Counts/collections include genuine purchases awaiting rate review, but never duplicate rows or free grants.
+            $summary['purchases'] = $successful->count();
+            $summary['currencies'] = $successful->groupBy('currency')->map(fn ($rows) => $rows->sum(fn ($r) => json_decode($r->pricing, true)['collected_cents'] ?? 0) / 100)->all();
+            $summary['currency_counts'] = $successful->groupBy('currency')->map->count()->all();
+            foreach ($ledger->totals($rows) as $total) {
+                $shareTotals[] = ['currency' => $total['currency'], 'purchase_count' => $total['purchase_count'],
+                    'review_count' => $total['review_count'], 'total_collected' => $total['collected_cents'] / 100,
+                    'shareable_collected' => ($total['collected_cents'] - $total['gst_cents'] - $total['platform_fee_cents']) / 100,
+                    'zostream_gross_share' => $total['zostream_gross_cents'] / 100,
+                    'subscription_discount' => $total['discount_cents'] / 100, 'zostream_share' => $total['zostream_cents'] / 100,
+                    'content_owner_share' => $total['earned_cents'] / 100];
             }
         }
 

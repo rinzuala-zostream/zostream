@@ -11,7 +11,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Validation\ValidationException;
 
 class PpvOwnerLedger
 {
@@ -20,13 +19,7 @@ class PpvOwnerLedger
     /** All arithmetic after parsing money uses integer minor units. */
     public function cents(string|int|float $value): int
     {
-        $value = (string) $value;
-        if (! preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', $value)) {
-            throw ValidationException::withMessages(['amount' => 'Enter a positive amount with at most two decimal places.']);
-        }
-        [$whole, $fraction] = array_pad(explode('.', $value, 2), 2, '');
-
-        return (int) $whole * 100 + (int) str_pad($fraction, 2, '0');
+        return PpvPurchasePricing::cents($value);
     }
 
     public function scope(string $type, string $id, bool $byNumber = false): array
@@ -97,63 +90,124 @@ class PpvOwnerLedger
         ], fn ($id) => $id !== null && $id !== '')));
     }
 
-    /** Snapshot each source payment once; viewing another period cannot recreate earnings. */
+    private function decode(mixed $value): array
+    {
+        $decoded = is_array($value) ? $value : json_decode((string) $value, true);
+
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    /** Import only purchase-time/reviewed prices; never substitute the current catalog rate for history. */
     public function sync(array $scope): void
     {
+        $columns = [];
+        foreach (['current' => 'n_payment_histories', 'legacy' => 'ppv_payment'] as $source => $table) {
+            $columns[$source] = Schema::getColumnListing($table);
+        }
         foreach ($scope['targets'] as ['type' => $type, 'item' => $item]) {
-            $aliases = $this->aliases($type, $item);
-            $base = $type === 'movie' ? $item->ppv_amount : $item->amount;
-            $pricing = app(PpvPricingService::class)->priceBreakdown($item, (float) $base);
-            $basis = $this->cents(number_format($pricing['share_basis_amount'], 2, '.', ''));
-            $percent = $this->cents(number_format($pricing['content_owner_share_percent'], 2, '.', ''));
-            $ownerCents = intdiv($basis * $percent + 5000, 10000);
+            $records = collect();
             foreach (['current' => 'n_payment_histories', 'legacy' => 'ppv_payment'] as $source => $table) {
-                $query = DB::table($table)->whereIn('movie_id', $aliases);
+                $query = DB::table($table)->whereIn('movie_id', $this->aliases($type, $item));
                 if ($source === 'current') {
                     $query->where('app_payment_type', 'ppv');
                 }
-                $hasCurrency = Schema::hasColumn($table, 'currency');
-                $query->orderBy('id')->chunkById(500, function ($rows) use ($type, $item, $pricing, $ownerCents, $source, $hasCurrency) {
-                    $existing = DB::table('ppv_owner_earnings')->where('source', $source)
-                        ->whereIn('source_id', $rows->pluck('id'))->get()->keyBy('source_id');
-                    $inserts = [];
-                    $eligibilityChanges = [0 => [], 1 => []];
-                    foreach ($rows as $row) {
-                        $status = strtolower(trim((string) ($source === 'current' ? $row->status : $row->payment_status)));
-                        $eligible = in_array($status, $source === 'current' ? ['success'] : ['success', 'captured', 'completed'], true);
-                        if (isset($existing[$row->id])) {
-                            // Refunds remove earnings, but never erase a payment that was already made.
-                            if ((bool) $existing[$row->id]->eligible !== $eligible) {
-                                $eligibilityChanges[(int) $eligible][] = $existing[$row->id]->id;
-                            }
-
-                            continue;
-                        }
-                        if (! $eligible || ! $item->isPayPerView || ! $pricing['share_enabled']) {
-                            continue;
-                        }
-                        $date = ($source === 'current' ? $row->payment_date : $row->purchase_date) ?: $row->created_at;
-                        $inserts[] = [
-                            'source' => $source, 'source_id' => $row->id,
-                            'content_type' => $type, 'content_num' => $item->num,
-                            'earned_on' => $date ? CarbonImmutable::parse($date, config('app.timezone'))->setTimezone(self::TIMEZONE)->toDateString() : null,
-                            'currency' => $hasCurrency ? (strtoupper(trim((string) $row->currency)) ?: 'INR') : 'INR',
-                            'amount_cents' => $ownerCents, 'eligible' => true,
-                            'pricing' => json_encode($pricing, JSON_THROW_ON_ERROR),
-                            'created_at' => now(), 'updated_at' => now(),
-                        ];
+                $wanted = ['id', 'user_id', 'movie_id', 'created_at', 'currency', 'meta', 'ppv_pricing_snapshot',
+                    ...($source === 'current' ? ['amount', 'status', 'payment_date', 'transaction_id', 'payment_gateway'] : ['amount_paid', 'payment_status', 'purchase_date', 'payment_id', 'pg'])];
+                foreach ($query->select(array_values(array_intersect($wanted, $columns[$source])))->orderBy('id')->get() as $row) {
+                    $ref = trim((string) ($source === 'current' ? ($row->transaction_id ?? '') : ($row->payment_id ?? '')));
+                    if (in_array(strtolower($ref), ['', 'manual', 'null', 'none', '0', 'n/a'], true)) {
+                        $ref = '';
                     }
-                    foreach ($eligibilityChanges as $eligible => $ids) {
-                        if ($ids) {
-                            DB::table('ppv_owner_earnings')->whereIn('id', $ids)->update(['eligible' => (bool) $eligible, 'updated_at' => now()]);
-                        }
-                    }
-                    if ($inserts) {
-                        DB::table('ppv_owner_earnings')->insertOrIgnore($inserts);
-                    }
-                });
+                    $gateway = strtolower(trim((string) ($source === 'current' ? ($row->payment_gateway ?? '') : ($row->pg ?? ''))));
+                    $gateway = match ($gateway) {
+                        'phone pe', 'phone_pe' => 'phonepe', 'razor pay' => 'razorpay', default => $gateway
+                    };
+                    $status = strtolower(trim((string) ($source === 'current' ? $row->status : $row->payment_status)));
+                    $meta = $this->decode($row->meta ?? null);
+                    $free = $gateway === 'admin_grant' || filter_var($meta['category_grant'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                    $date = ($source === 'current' ? ($row->payment_date ?? null) : ($row->purchase_date ?? null)) ?: ($row->created_at ?? null);
+                    $amount = $this->cents($source === 'current' ? $row->amount : $row->amount_paid);
+                    $records->push(['source' => $source, 'source_id' => $row->id, 'key' => $source.':'.$row->id,
+                        'identity' => $ref !== '' ? hash('sha256', json_encode([(string) $row->user_id, $type, (int) $item->num, $ref])) : $source.':'.$row->id,
+                        'reference' => $ref, 'gateway' => $gateway, 'status' => $status, 'free' => $free,
+                        'successful' => in_array($status, $source === 'current' ? ['success'] : ['success', 'captured', 'completed'], true),
+                        'refunded' => in_array($status, ['refund', 'refunded'], true),
+                        'date' => $date ? CarbonImmutable::parse($date, config('app.timezone'))->setTimezone(self::TIMEZONE)->toDateString() : null,
+                        'currency' => strtoupper(trim((string) ($row->currency ?? 'INR'))) ?: 'INR', 'collected' => $amount,
+                        'snapshot' => $this->decode($row->ppv_pricing_snapshot ?? null)]);
+                }
+            }
+            $existing = DB::table('ppv_owner_earnings')->where('content_type', $type)->where('content_num', $item->num)->get()->keyBy(fn ($r) => $r->source.':'.$r->source_id);
+            $paid = DB::table('ppv_owner_allocations')->whereIn('earning_id', $existing->pluck('id'))
+                ->selectRaw('earning_id, SUM(amount_cents) AS paid')->groupBy('earning_id')->pluck('paid', 'earning_id');
+            foreach ($records->groupBy('identity') as $identity => $sameReference) {
+                $gateways = $sameReference->pluck('gateway')->filter()->unique();
+                // Unknown gateways can join a single known provider, but must not merge two known providers.
+                $groups = $gateways->count() > 1 ? $sameReference->groupBy('gateway') : collect([$sameReference]);
+                foreach ($groups as $gateway => $rows) {
+                    $key = hash('sha256', $identity.':'.($gateways->count() > 1 ? $gateway : 'shared'));
+                    $this->syncTransaction($type, $item, $rows, $existing, $paid, $key, $gateways->count() > 1 && $gateway === '');
+                }
             }
         }
+    }
+
+    private function syncTransaction(string $type, Model $item, Collection $rows, Collection $existing, Collection $paid, string $identity, bool $ambiguous): void
+    {
+        $active = $rows->contains('successful', true) && ! $rows->contains('refunded', true);
+        if (! $active && ! $rows->contains(fn ($r) => isset($existing[$r['key']]))) {
+            return;
+        }
+        $ranked = $rows->sortBy(fn ($r) => [isset($existing[$r['key']]) && (int) ($paid[$existing[$r['key']]->id] ?? 0) > 0 ? 0 : 1, $r['successful'] ? 0 : 1, $r['source'] === 'current' ? 0 : 1, $r['source_id']])->values();
+        $canonical = $ranked->first();
+        $pricingService = app(PpvPurchasePricing::class);
+        $pricing = null;
+        $candidates = collect();
+        foreach ($ranked as $r) {
+            $candidates->push($this->decode(($existing[$r['key']] ?? null)?->pricing));
+            $candidates->push($r['snapshot']);
+        }
+        foreach ($candidates->sortBy(fn ($p) => ($p['origin'] ?? '') === 'historical_review' ? 0 : 1) as $candidate) {
+            if ($pricingService->valid($candidate, $type, (int) $item->num, $canonical['currency'], $canonical['collected'])) {
+                $pricing = $candidate;
+                break;
+            }
+        }
+        $verifiedPrices = $candidates->filter(fn ($p) => $pricingService->valid($p, $type, (int) $item->num, $canonical['currency'], $canonical['collected']));
+        $priceConflict = $verifiedPrices->map(fn ($p) => json_encode([$p['base_cents'], $p['owner_percent_bps'], $p['gst_cents'], $p['platform_fee_cents'], $p['share_enabled']]))->unique()->count() > 1;
+        $conflicting = $priceConflict || $rows->map(fn ($r) => $r['currency'].':'.$r['collected'])->unique()->count() > 1;
+        $reviewed = ($pricing['origin'] ?? '') === 'historical_review';
+        $reason = $active && ! $canonical['free'] ? (
+            $ambiguous ? 'ambiguous_transaction' : ($conflicting && ! $reviewed ? 'transaction_amount_conflict' : (! $pricing ? 'missing_purchase_pricing' : null))
+        ) : null;
+        foreach ($rows as $r) {
+            $duplicate = $r['key'] !== $canonical['key'];
+            $old = $existing[$r['key']] ?? null;
+            $oldPricing = $this->decode($old?->pricing);
+            $snapshot = $pricing ?? ['version' => 0, 'currency' => $canonical['currency'], 'content_type' => $type,
+                'content_num' => (int) $item->num, 'collected_cents' => $canonical['collected'], 'reference' => $canonical['reference'],
+                'unverified_previous_pricing' => array_key_exists('unverified_previous_pricing', $oldPricing) ? $oldPricing['unverified_previous_pricing'] : ($oldPricing ?: null)];
+            $snapshot['reference'] = $canonical['reference'];
+            $snapshot['payment_state'] = $rows->contains('refunded', true) ? 'refunded' : ($active ? 'success' : 'inactive');
+            $data = ['content_type' => $type, 'content_num' => $item->num,
+                'earned_on' => $old?->earned_on ?? $r['date'], 'currency' => $r['currency'],
+                'amount_cents' => $pricing['owner_cents'] ?? ($old?->amount_cents ?? 0),
+                'eligible' => $active && ! $duplicate && ! $canonical['free'],
+                'review_reason' => ! $duplicate ? $reason : null,
+                'excluded_reason' => $duplicate ? 'duplicate_transaction' : ($canonical['free'] ? 'free_admin_grant' : null),
+                'transaction_key' => $identity, 'snapshot_version' => $pricing ? 1 : 0,
+                'pricing' => json_encode($snapshot, JSON_THROW_ON_ERROR), 'updated_at' => now()];
+            if ($old) {
+                DB::table('ppv_owner_earnings')->where('id', $old->id)->update($data);
+            } else {
+                DB::table('ppv_owner_earnings')->insert([...$data, 'source' => $r['source'], 'source_id' => $r['source_id'], 'created_at' => now()]);
+            }
+        }
+    }
+
+    public function assertReviewed(Collection $rows): void
+    {
+        abort_if($rows->contains(fn ($r) => $r->eligible && $r->review_reason !== null), 409, 'Purchase-time pricing must be reviewed before recording payments or issuing an invoice for this period.');
     }
 
     public function earnings(array $scope): Collection
@@ -170,7 +224,7 @@ class PpvOwnerLedger
             ->selectRaw('earning_id, SUM(amount_cents) as paid')->groupBy('earning_id')->pluck('paid', 'earning_id');
 
         return $rows->map(function ($row) use ($allocated) {
-            $row->due = $row->eligible ? (int) $row->amount_cents : 0;
+            $row->due = $row->eligible && $row->review_reason === null ? (int) $row->amount_cents : 0;
             $row->paid = (int) ($allocated[$row->id] ?? 0);
 
             return $row;
@@ -188,9 +242,17 @@ class PpvOwnerLedger
             $due = (int) $rows->sum('due');
             $paid = (int) $rows->sum('paid');
 
+            $pending = $rows->filter(fn ($r) => $r->eligible && $r->review_reason !== null)->count();
+            $verified = $rows->filter(fn ($r) => $r->eligible && $r->review_reason === null && (int) $r->snapshot_version === 1);
+            $snapshots = $verified->map(fn ($r) => $this->decode($r->pricing));
+
             return ['currency' => $currency, 'earned_cents' => $due, 'paid_cents' => $paid,
-                'balance_cents' => $due - $paid,
-                'status' => $paid > $due ? 'Credit' : ($due === $paid ? 'Paid' : ($paid ? 'Partially paid' : 'Unpaid'))];
+                'balance_cents' => $due - $paid, 'review_count' => $pending, 'purchase_count' => $verified->count(),
+                'collected_cents' => (int) $snapshots->sum('collected_cents'), 'gst_cents' => (int) $snapshots->sum('gst_cents'),
+                'platform_fee_cents' => (int) $snapshots->sum('platform_fee_cents'),
+                'zostream_gross_cents' => (int) $snapshots->sum('zostream_gross_cents'),
+                'discount_cents' => (int) $snapshots->sum('discount_cents'), 'zostream_cents' => (int) $snapshots->sum('zostream_cents'),
+                'status' => $pending ? 'Needs review' : ($paid > $due ? 'Credit' : ($due === $paid ? 'Paid' : ($paid ? 'Partially paid' : 'Unpaid')))];
         })->values()->all();
     }
 
@@ -234,7 +296,13 @@ class PpvOwnerLedger
         return ['start' => $start, 'end' => $end, 'timezone' => self::TIMEZONE,
             'totals' => $statement['totals'], 'all_time' => $this->totals($all),
             'periods' => $periods, 'payments' => $statement['payments'], 'invoices' => $invoices,
-            'undated_count' => $all->whereNull('earned_on')->count(),
+            'undated_count' => $all->filter(fn ($r) => $r->eligible && $r->earned_on === null)->count(),
+            'review_rows' => $all->filter(fn ($r) => $r->eligible && $r->review_reason !== null)->map(function ($r) {
+                $p = $this->decode($r->pricing);
+
+                return ['id' => $r->id, 'date' => $r->earned_on, 'source' => $r->source, 'currency' => $r->currency,
+                    'reason' => $r->review_reason, 'collected_cents' => $p['collected_cents'] ?? 0, 'reference' => $p['reference'] ?? ''];
+            })->values(),
             'share_configured' => $scope['targets']->filter(fn ($t) => $t['item']->isPayPerView)->every(fn ($t) => (bool) $t['item']->ppv_share_enabled),
         ];
     }

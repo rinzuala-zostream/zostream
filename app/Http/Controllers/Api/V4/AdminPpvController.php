@@ -10,6 +10,7 @@ use App\Models\New\PaymentHistory;
 use App\Models\New\Season;
 use App\Models\PPVPaymentModel;
 use App\Services\PpvPricingService;
+use App\Services\PpvOwnerLedger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\Request;
@@ -79,6 +80,15 @@ class AdminPpvController extends Controller
             ->map(fn ($id) => trim($id))->filter()->unique()->values();
         $new = $this->newPpvPayments();
         $legacy = $this->legacyPpvPayments();
+        if ($request->filled('type') && $request->filled('id')) {
+            $ledger = app(PpvOwnerLedger::class);
+            $canonical = $ledger->locked((string) $request->query('type'), (string) $request->query('id'), function ($scope) use ($ledger) {
+                $ledger->sync($scope);
+                return $ledger->earnings($scope)->where('eligible', true);
+            });
+            $new->whereIn('id', $canonical->where('source', 'current')->pluck('source_id'));
+            $legacy->whereIn('id', $canonical->where('source', 'legacy')->pluck('source_id'));
+        }
         if ($contentIds->isNotEmpty()) {
             $new->whereIn('movie_id', $contentIds);
             $legacy->whereIn('movie_id', $contentIds);

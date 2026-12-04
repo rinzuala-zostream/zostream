@@ -9,6 +9,8 @@ class PaymentHistory extends Model
 {
     use HasFactory;
 
+    protected $hidden = ['ppv_pricing_snapshot'];
+
     protected $table = 'n_payment_histories';
 
     protected $fillable = [
@@ -31,7 +33,23 @@ class PaymentHistory extends Model
         'plan_id',
     ];
 
+    protected static function booted(): void
+    {
+        static::creating(function (self $payment) {
+            if ($payment->app_payment_type !== 'ppv' || $payment->ppv_pricing_snapshot !== null || ! \Illuminate\Support\Facades\Schema::hasColumn($payment->getTable(), 'ppv_pricing_snapshot')) {
+                return;
+            }
+            $payment->ppv_pricing_snapshot = app(\App\Services\PpvPurchasePricing::class)->capture(
+                (string) $payment->movie_id, $payment->amount ?? 0, strtoupper($payment->currency ?: 'INR'),
+                $payment->meta['content_type'] ?? null, $payment->payment_date ?: $payment->created_at);
+            if (($payment->ppv_pricing_snapshot['discount_cents'] ?? 0) > 0) {
+                $payment->ppv_pricing_snapshot = null;
+            }
+        });
+    }
+
     protected $casts = [
+        'ppv_pricing_snapshot' => 'array',
         'meta' => 'array',
         'payment_date' => 'datetime',
         'expiry_date' => 'datetime',

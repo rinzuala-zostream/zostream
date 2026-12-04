@@ -11,9 +11,12 @@ const temp = await mkdtemp(join(tmpdir(), 'zostream-owner-payments-'));
 after(() => rm(temp, { recursive: true, force: true }));
 const outfile = join(temp, 'component.mjs');
 await build({
-    stdin: { contents: `export { createRenderer, nextTick, h } from 'vue'; export { default as OwnerPayments } from './resources/js/admin/components/PpvOwnerPayments.vue';`, resolveDir: resolve('.'), loader: 'js' },
+    stdin: { contents: `export { createRenderer, nextTick, h } from 'vue'; export { default as OwnerPayments } from './resources/js/admin/components/PpvOwnerPayments.vue'; export { default as PpvDetail } from './resources/js/admin/pages/PpvDetailPage.vue';`, resolveDir: resolve('.'), loader: 'js' },
     outfile, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
     plugins: [{ name: 'owner-payments-test', setup(builder) {
+        builder.onResolve({ filter: /^vue-router$/ }, () => ({ path: 'router', namespace: 'owner-test' }));
+        builder.onLoad({ filter: /.*/, namespace: 'owner-test' }, () => ({ contents: `export const useRoute = () => ({ params: { type: 'movie', id: 'movie-one' } });` }));
+        builder.onLoad({ filter: /UserLookup\.vue$/ }, () => ({ contents: `import { h } from 'vue'; export default { props: ['modelValue'], emits: ['update:modelValue'], setup: (p,{emit}) => () => h('input', { value: p.modelValue, onInput: e => emit('update:modelValue', e.target.value) }) };`, resolveDir: resolve('.') }));
         builder.onLoad({ filter: /[/\\]admin[/\\]lib[/\\]api\.js$/ }, () => ({ contents: `export const api = (path, options = {}) => globalThis.__ownerApi(path, options); export const apiBlob = path => globalThis.__ownerPdf(path);` }));
         builder.onLoad({ filter: /\.vue$/ }, async ({ path }) => {
             const { descriptor } = parse(await readFile(path, 'utf8'), { filename: path });
@@ -21,7 +24,7 @@ await build({
         });
     } }],
 });
-const { createRenderer, nextTick, OwnerPayments } = await import(pathToFileURL(outfile));
+const { createRenderer, nextTick, h, OwnerPayments, PpvDetail } = await import(pathToFileURL(outfile));
 globalThis.Document = class {};
 globalThis.ShadowRoot = class {};
 globalThis.document = Object.assign(new Document(), { activeElement: null });
@@ -85,7 +88,7 @@ test('payment retry preserves its idempotency key and draft; duplicate submits a
         button(root, 'Payment history').props.onClick(); await settle();
         input(root, 'Period containing').props['onUpdate:modelValue']('2026-11-04'); await settle();
         await button(root, 'Partial payment').props.onClick(); await settle();
-        const dialog = find(root, el => el.tag === 'dialog'); assert.equal(dialog.open, true);
+        const dialog = find(root, el => el.tag === 'dialog' && el.props['aria-labelledby'] === 'owner-payment-title'); assert.equal(dialog.open, true);
         input(dialog, 'Content owner / payee').props['onUpdate:modelValue']('Studio One');
         input(dialog, 'Amount paid').props['onUpdate:modelValue']('50.00');
         const form = find(dialog, el => el.tag === 'form');
@@ -177,7 +180,7 @@ test('marking one period paid refreshes its status and the total while leaving t
         assert.match(text(records[0]), /Paid/); assert.doesNotMatch(text(records[0]), /Mark as paid/);
         assert.match(text(records[1]), /Unpaid/); assert.match(text(records[1]), /Mark as paid/);
         assert.match(text(records[2]), /In progress/); assert.doesNotMatch(text(records[2]), /Mark as paid/);
-        assert.equal(find(root, el => el.tag === 'dialog').open, false);
+        assert.equal(find(root, el => el.tag === 'dialog' && el.props['aria-labelledby'] === 'owner-payment-title').open, false);
     } finally { app.unmount(); }
 });
 
@@ -231,7 +234,7 @@ test('schedule settings and report filters have distinct controls and switching 
     const { root, app } = await mount();
     try {
         assert.equal(button(root, 'Monthly'), undefined);
-        assert.equal(find(root, el => el.tag === 'select'), find(find(root, el => el.tag === 'dialog'), el => el.tag === 'select'));
+        assert.equal(find(root, el => el.tag === 'select'), find(find(root, el => el.tag === 'dialog' && el.props['aria-labelledby'] === 'owner-payment-title'), el => el.tag === 'select'));
         assert.ok(button(root, 'Mark as paid'));
         button(root, 'Invoices').props.onClick(); await settle();
         assert.equal(button(root, 'Mark as paid'), undefined);
@@ -244,4 +247,69 @@ test('schedule settings and report filters have distinct controls and switching 
         assert.equal(input(root, 'Content owner / payee').value, 'Content Owner');
         assert.equal(reads, 1); assert.equal(writes.length, 0);
     } finally { app.unmount(); }
+});
+
+
+test('historical review confirms original pricing without recording a payment or guessing the current catalog rate', async () => {
+    const state = scheduled(); const writes = [];
+    state.review_rows = [{ id: 5, date: '2026-11-03', source: 'legacy', currency: 'INR', collected_cents: 10000, reason: 'missing_purchase_pricing', reference: 'historic-order' }];
+    state.totals = [{ ...total, earned_cents: 0, paid_cents: 0, balance_cents: 0, review_count: 1 }];
+    state.all_time = state.totals; state.closed_outstanding = [];
+    state.settlements = [{ ...state.settlements[1], closed_at: null, invoice_id: null, review_count: 1, totals: state.totals }];
+    globalThis.__ownerApi = async (path, options) => {
+        if (options.method) {
+            writes.push({ path, body: structuredClone(options.body) });
+            state.review_rows = []; state.totals = [{ ...total, earned_cents: 7000, paid_cents: 0, balance_cents: 7000, review_count: 0 }];
+            state.all_time = state.totals;
+            state.settlements = [{ ...state.settlements[0], closed_at: '2026-12-01', invoice_id: 'invoice-one', review_count: 0, totals: state.totals }];
+            return { data: { id: 'review-one' } };
+        }
+        return { data: structuredClone(state) };
+    };
+    const { root, app } = await mount();
+    try {
+        assert.match(text(root), /purchases need pricing review/); assert.equal(button(root, 'Mark as paid'), undefined);
+        await button(root, 'Review pricing').props.onClick(); await settle();
+        const dialog = find(root, el => el.tag === 'dialog' && el.props['aria-labelledby'] === 'pricing-review-title');
+        assert.equal(dialog.open, true); assert.equal(input(dialog, 'Original PPV base').value, '');
+        input(dialog, 'Original PPV base').props['onUpdate:modelValue']('100.00');
+        input(dialog, 'Owner share %').props['onUpdate:modelValue']('70.00');
+        input(dialog, 'GST amount').props['onUpdate:modelValue']('0');
+        input(dialog, 'Platform fee amount').props['onUpdate:modelValue']('0');
+        input(dialog, 'Evidence / reason').props['onUpdate:modelValue']('Original receipt and owner agreement.');
+        find(dialog, el => el.tag === 'form').props.onSubmit({ preventDefault() {} }); await settle();
+        assert.equal(writes.length, 1); assert.match(writes[0].path, /owner-pricing\/5\/review$/);
+        assert.equal(writes[0].body.owner_share_percent, '70.00'); assert.equal(dialog.open, false);
+        assert.ok(button(root, 'Mark as paid')); assert.match(text(root), /Historical pricing confirmed/);
+    } finally { app.unmount(); }
+});
+
+test('PPV detail uses the same per-purchase cents as owner payments even when customer search changes purchase counts', async () => {
+    const originalWindow = globalThis.window;
+    globalThis.window = { location: { origin: 'https://example.test' }, dispatchEvent() {} };
+    const state = { ...scheduled(), all_time: [{ currency: 'INR', earned_cents: 6, paid_cents: 0, balance_cents: 6,
+        purchase_count: 2, review_count: 0, collected_cents: 10, gst_cents: 0, platform_fee_cents: 0,
+        zostream_gross_cents: 4, discount_cents: 0, zostream_cents: 4 }], settlements: [], closed_outstanding: [] };
+    globalThis.__ownerApi = async path => {
+        if (path.includes('/owner-payments?')) return { data: state };
+        if (path.includes('/purchases?')) {
+            const filtered = new URL('https://example.test' + path).searchParams.get('user_id');
+            return { data: { data: [], current_page: 1, last_page: 1 }, summary: { purchase_count: filtered ? 0 : 2, total_amount: filtered ? 0 : 0.10,
+                currency_totals: filtered ? [] : [{ currency: 'INR', purchase_count: 2, total_amount: 0.10 }] } };
+        }
+        return { data: { item: { id: 'movie-one', num: 10, title: 'Paise rounding', ppv_amount: 0.05 },
+            purchase_content_ids: ['movie-one', 10], price_breakdown: { share_enabled: true, share_basis_amount: 0.05,
+                base_amount: 0.05, gst_amount: 0, platform_fee_amount: 0, total_collect_amount: 0.05, shareable_collected_amount: 0.05,
+                zostream_share_percent: 50, content_owner_share_percent: 50 } } };
+    };
+    const root = node('root'); const app = renderer.createApp(PpvDetail);
+    app.component('RouterLink', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) });
+    app.mount(root); await settle();
+    try {
+        const shares = () => find(root, el => el.props.class === 'ppv-share-results');
+        assert.match(text(shares()), /₹0.06/); assert.match(text(shares()), /₹0.04/);
+        find(root, el => el.props.id === 'ppv-user-id').props.onInput({ target: { value: 'viewer' } }); await settle();
+        find(root, el => el.tag === 'form' && el.props.class === 'ppv-user-search').props.onSubmit({ preventDefault() {} }); await settle();
+        assert.match(text(shares()), /₹0.06/); assert.match(text(shares()), /₹0.04/);
+    } finally { app.unmount(); globalThis.window = originalWindow; }
 });

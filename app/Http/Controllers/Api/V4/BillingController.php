@@ -21,20 +21,21 @@ class BillingController extends Controller
         $request->merge(['user_id' => $userId]);
 
         if (strtolower(trim((string) $request->input('app_payment_type'))) === 'ppv') {
-            $amount = app(PpvPricingService::class)->validatePurchaseAmount(
+            $quote = app(PpvPricingService::class)->quoteForPurchase(
                 $userId,
                 trim((string) $request->input('movie_id', '')),
                 $request->input('amount')
             );
 
-            if ($amount === null) {
+            if ($quote === null) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'PPV price changed or the selected content is unavailable. Refresh the rental price and try again.',
                 ], 422);
             }
 
-            $request->merge(['amount' => $amount]);
+            $request->merge(['amount' => $quote['amount']]);
+            $request->attributes->set('ppv_pricing_snapshot', $quote['pricing_snapshot']);
         }
 
         return $this->subscriptions->store($request);

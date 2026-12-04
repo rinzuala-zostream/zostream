@@ -157,6 +157,10 @@ class PaymentStatusController extends Controller
                             'updated_at' => $tempData->created_at,
                         ];
 
+                        if (\Illuminate\Support\Facades\Schema::hasColumn('ppv_payment', 'ppv_pricing_snapshot')) {
+                            $snapshot = $tempData->ppv_pricing_snapshot;
+                            $data['ppv_pricing_snapshot'] = $snapshot ? json_encode($snapshot, JSON_THROW_ON_ERROR) : null;
+                        }
                         PPVPaymentModel::insert($data);
                         TempPaymentModel::where('transaction_id', $merchantOrderId)->delete();
                         $successCount++;

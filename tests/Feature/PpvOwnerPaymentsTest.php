@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\SessionTokenModel;
 use App\Services\PpvOwnerLedger;
+use App\Services\PpvPurchasePricing;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -40,6 +41,7 @@ class PpvOwnerPaymentsTest extends TestCase
         Schema::create('user', function (Blueprint $t) {
             $t->increments('num');
             $t->string('uid');
+            $t->string('username')->nullable();
             $t->string('auth_phone')->nullable();
         });
         foreach (['movie', 'seasons', 'episodes'] as $table) {
@@ -54,6 +56,9 @@ class PpvOwnerPaymentsTest extends TestCase
                     $t->string('season_id');
                 }
                 $t->boolean('isPayPerView')->default(true);
+                $t->boolean('isEnable')->default(true);
+                $t->boolean('is_active')->default(true);
+                $t->string('status')->default('Published');
                 $t->decimal($table === 'movie' ? 'ppv_amount' : 'amount', 12, 2)->default(100);
                 $t->boolean('ppv_share_enabled')->default(true);
                 $t->decimal('ppv_owner_share_percent', 5, 2)->default(70);
@@ -66,12 +71,23 @@ class PpvOwnerPaymentsTest extends TestCase
                 $t->string('movie_id');
                 $t->string('user_id')->default('viewer');
                 $t->string('currency')->nullable()->default('INR');
+                $t->string('transaction_id')->nullable();
+                $t->string('payment_id')->nullable();
+                $t->string('payment_gateway')->nullable();
+                $t->string('pg')->nullable();
+                $t->json('meta')->nullable();
                 if ($table === 'n_payment_histories') {
+                    $t->unsignedInteger('subscription_id')->nullable();
+                    $t->string('device_type')->nullable();
+                    $t->string('payment_method')->nullable();
+                    $t->string('payment_type')->nullable();
+                    $t->dateTime('expiry_date')->nullable();
                     $t->string('app_payment_type')->default('ppv');
                     $t->string('status')->default('success');
                     $t->decimal('amount')->default(80);
                     $t->dateTime('payment_date')->nullable();
                 } else {
+                    $t->string('platform')->nullable();
                     $t->string('payment_status')->default('captured');
                     $t->decimal('amount_paid')->default(100);
                     $t->dateTime('purchase_date')->nullable();
@@ -82,13 +98,41 @@ class PpvOwnerPaymentsTest extends TestCase
         (require database_path('migrations/2026_12_04_000001_create_ppv_owner_ledger.php'))->up();
         (require database_path('migrations/2026_12_04_000002_create_ppv_owner_settlement_schedule.php'))->up();
         (require database_path('migrations/2026_12_04_000003_allow_ppv_owner_schedule_to_wait_for_first_purchase.php'))->up();
+        (require database_path('migrations/2026_12_04_000004_harden_ppv_owner_accounting.php'))->up();
         DB::table('movie')->insert(['num' => 10, 'id' => 'movie-one', 'title' => 'PPV movie']);
         $this->withHeaders(['Authorization' => 'Bearer owner-admin-token', 'X-Client-Platform' => 'admin', 'X-Client-Version' => 'test']);
     }
 
+    private function fixturePricingSnapshot(string $contentId = 'movie-one', string $currency = 'INR', int $collected = 8000): string
+    {
+        foreach (['movie', 'seasons', 'episodes'] as $table) {
+            $q = DB::table($table)->where('id', $contentId);
+            if ($table === 'movie') {
+                $q->orWhere('num', $contentId);
+            }
+            $row = $q->first();
+            if (! $row && $table === 'episodes' && str_contains($contentId, '_')) {
+                $row = DB::table('episodes')->where('id', explode('_', $contentId, 2)[1])->first();
+            }
+            if (! $row) {
+                continue;
+            }
+            $type = ['movie' => 'movie', 'seasons' => 'season', 'episodes' => 'episode'][$table];
+
+            return json_encode(app(PpvPurchasePricing::class)->make($type, $row->num, $currency,
+                PpvPurchasePricing::cents((string) ($table === 'movie' ? $row->ppv_amount : $row->amount)),
+                PpvPurchasePricing::cents((string) $row->ppv_owner_share_percent), 0, 0, $collected, true, 'checkout'));
+        }
+        throw new \LogicException('Missing test content');
+    }
+
     private function sale(string $date, array $extra = []): void
     {
-        DB::table('n_payment_histories')->insert([...['movie_id' => 'movie-one', 'payment_date' => $date, 'created_at' => $date], ...$extra]);
+        $data = [...['movie_id' => 'movie-one', 'amount' => min(80, (float) DB::table('movie')->value('ppv_amount')), 'payment_date' => $date, 'created_at' => $date], ...$extra];
+        if (! array_key_exists('ppv_pricing_snapshot', $extra)) {
+            $data['ppv_pricing_snapshot'] = $this->fixturePricingSnapshot($data['movie_id'], $data['currency'] ?? 'INR', PpvPurchasePricing::cents((string) $data['amount']));
+        }
+        DB::table('n_payment_histories')->insert($data);
     }
 
     private function payment(array $extra = []): array
@@ -178,7 +222,7 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->sale('2026-11-30 18:30:00'); // December 1 in India.
         $this->sale('2026-11-04', ['currency' => 'USD']);
         $this->sale('2026-11-04', ['status' => 'failed']);
-        DB::table('ppv_payment')->insert(['movie_id' => '10', 'created_at' => '2026-11-04', 'currency' => 'INR']);
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'created_at' => '2026-11-04', 'currency' => 'INR', 'ppv_pricing_snapshot' => $this->fixturePricingSnapshot('10', 'INR', 10000)]);
         $totals = collect($this->report()['totals'])->keyBy('currency');
         $this->assertSame(14000, $totals['INR']['earned_cents']);
         $this->assertSame(7000, $totals['USD']['earned_cents']);
@@ -203,7 +247,7 @@ class PpvOwnerPaymentsTest extends TestCase
     public function test_records_with_no_date_are_visible_as_unallocated_and_money_rounds_in_minor_units(): void
     {
         DB::table('movie')->update(['ppv_amount' => '0.05', 'ppv_owner_share_percent' => '50.00']);
-        DB::table('n_payment_histories')->insert(['movie_id' => 'movie-one']);
+        DB::table('n_payment_histories')->insert(['movie_id' => 'movie-one', 'amount' => '0.05', 'ppv_pricing_snapshot' => $this->fixturePricingSnapshot('movie-one', 'INR', 5)]);
         $this->sale('2026-11-03');
         $report = $this->report();
         $this->assertSame(1, $report['undated_count']);
@@ -222,6 +266,7 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->postJson($this->base.'/owner-invoices', [])->assertForbidden();
         $this->putJson($this->base.'/owner-schedule', [])->assertForbidden();
         $this->postJson($this->base.'/owner-settlements/pay', [])->assertForbidden();
+        $this->postJson($this->base.'/owner-pricing/1/review', [])->assertForbidden();
         $this->getJson('/api/v4/admin/catalog/ppv/owner-invoices/'.Str::uuid().'/pdf')->assertForbidden();
     }
 
@@ -422,5 +467,230 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->assertSame(7000, $totals['USD']['balance_cents']);
         $this->postJson($this->base.'/owner-settlements/pay', $this->markBody($period, 7000, ['currency' => 'USD']))->assertCreated();
         $this->assertSame('Paid', collect($this->report()['settlements'])->keyBy('starts_on')['2026-11-01']['status']);
+    }
+
+    public function test_checkout_snapshot_is_saved_before_capture_and_never_exposed_in_customer_models(): void
+    {
+        $payment = \App\Models\New\PaymentHistory::create(['user_id' => 'viewer', 'movie_id' => 'movie-one',
+            'app_payment_type' => 'ppv', 'amount' => 100, 'currency' => 'INR', 'status' => 'pending', 'transaction_id' => 'live-order']);
+        $this->assertSame(7000, $payment->ppv_pricing_snapshot['owner_cents']);
+        $this->assertArrayNotHasKey('ppv_pricing_snapshot', $payment->toArray());
+        DB::table('movie')->update(['ppv_amount' => 200, 'ppv_owner_share_percent' => 50, 'ppv_zostream_share_percent' => 50]);
+        $payment->update(['status' => 'success', 'payment_date' => '2026-11-03']);
+        $this->assertSame(7000, $this->report()['totals'][0]['earned_cents']);
+        $this->assertSame(10000, $this->report()['totals'][0]['collected_cents']);
+    }
+
+    public function test_missing_historical_rates_require_audited_review_instead_of_current_price_guessing(): void
+    {
+        $this->sale('2026-11-03', ['amount' => 100, 'ppv_pricing_snapshot' => null]);
+        DB::table('movie')->update(['ppv_amount' => 200, 'ppv_owner_share_percent' => 50]);
+        $this->configureSchedule();
+        $report = $this->report();
+        $this->assertSame(0, $report['totals'][0]['earned_cents']);
+        $this->assertSame('Needs review', $report['totals'][0]['status']);
+        $this->assertCount(1, $report['review_rows']);
+        $this->assertSame(0, DB::table('ppv_owner_invoices')->count());
+        $this->postJson($this->base.'/owner-payments', $this->payment())->assertStatus(409);
+        $this->postJson($this->base.'/owner-invoices', ['start' => '2026-11-01', 'end' => '2026-11-30', 'owner_name' => 'Owner', 'request_id' => (string) Str::uuid()])->assertStatus(409);
+        $row = $report['review_rows'][0];
+        $body = ['base_amount' => '100.00', 'owner_share_percent' => '70.00', 'gst_amount' => '0', 'platform_fee_amount' => '0',
+            'note' => 'Confirmed from the November owner agreement and original receipt.', 'request_id' => (string) Str::uuid()];
+        $url = $this->base.'/owner-pricing/'.$row['id'].'/review';
+        $this->postJson($url, $body)->assertCreated();
+        $this->postJson($url, $body)->assertOk();
+        $this->assertSame(1, DB::table('ppv_owner_pricing_reviews')->count());
+        $this->assertSame('admin-one', DB::table('ppv_owner_pricing_reviews')->value('created_by'));
+        $after = $this->report();
+        $this->assertSame(7000, $after['totals'][0]['earned_cents']);
+        $this->assertCount(0, $after['review_rows']);
+        $this->assertSame(1, DB::table('ppv_owner_invoices')->count());
+        $period = collect($after['settlements'])->keyBy('starts_on')['2026-11-01'];
+        $this->postJson($this->base.'/owner-settlements/pay', $this->markBody($period, 7000))->assertCreated();
+        DB::table('movie')->update(['ppv_amount' => 300, 'ppv_owner_share_percent' => 20]);
+        $this->assertSame(7000, $this->report()['totals'][0]['earned_cents']);
+    }
+
+    public function test_same_transaction_across_sources_is_counted_once_but_different_providers_are_distinct(): void
+    {
+        $this->sale('2026-11-03', ['transaction_id' => 'gateway-order', 'payment_gateway' => 'razorpay']);
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'amount_paid' => 80, 'purchase_date' => '2026-11-03',
+            'payment_id' => 'gateway-order', 'pg' => 'Razorpay', 'ppv_pricing_snapshot' => $this->fixturePricingSnapshot()]);
+        $report = $this->report();
+        $this->assertSame(7000, $report['totals'][0]['earned_cents']);
+        $this->assertSame(8000, $report['totals'][0]['collected_cents']);
+        $this->assertSame(1, $report['totals'][0]['purchase_count']);
+        $this->assertSame(1, DB::table('ppv_owner_earnings')->where('excluded_reason', 'duplicate_transaction')->count());
+        $this->getJson('/api/v4/admin/catalog/ppv/purchases?type=movie&id=movie-one')->assertOk()->assertJsonPath('data.summary.purchase_count', 1)->assertJsonPath('data.data.total', 1);
+        $this->get('/ppv/movie/movie-one')->assertOk()->assertViewHas('summary', fn ($s) => $s['purchases'] === 1 && $s['currencies']['INR'] === 80);
+        $this->sale('2026-11-03', ['transaction_id' => 'gateway-order', 'payment_gateway' => 'phonepe']);
+        $this->assertSame(14000, $this->report()['totals'][0]['earned_cents']);
+    }
+
+    public function test_new_duplicate_does_not_erase_or_move_an_existing_owner_payment(): void
+    {
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'amount_paid' => 80, 'purchase_date' => '2026-11-03',
+            'payment_id' => 'paid-order', 'ppv_pricing_snapshot' => $this->fixturePricingSnapshot()]);
+        $this->postJson($this->base.'/owner-payments', $this->payment())->assertCreated();
+        $earningId = DB::table('ppv_owner_allocations')->value('earning_id');
+        $this->sale('2026-11-03', ['transaction_id' => 'paid-order']);
+        $report = $this->report();
+        $this->assertSame(7000, $report['totals'][0]['earned_cents']);
+        $this->assertSame(5000, $report['totals'][0]['paid_cents']);
+        $this->assertSame(2000, $report['totals'][0]['balance_cents']);
+        $this->assertSame($earningId, DB::table('ppv_owner_allocations')->value('earning_id'));
+        $this->assertSame(1, DB::table('ppv_owner_payments')->count());
+    }
+
+    public function test_free_admin_grants_are_excluded_but_genuine_full_subscription_discounts_keep_owner_share(): void
+    {
+        $this->sale('2026-11-03', ['amount' => 0, 'payment_gateway' => 'admin_grant']);
+        $this->configureSchedule();
+        $report = $this->report();
+        $this->assertSame(0, $report['all_time'][0]['earned_cents']);
+        $this->assertNull($report['schedule']['starts_on']);
+        $this->assertSame(0, DB::table('ppv_owner_invoices')->count());
+        $this->sale('2026-11-04', ['amount' => 0, 'payment_gateway' => 'razorpay', 'transaction_id' => 'fully-discounted-order']);
+        $report = $this->report();
+        $this->assertSame(7000, $report['totals'][0]['earned_cents']);
+        $this->assertSame(-7000, $report['totals'][0]['zostream_cents']);
+    }
+
+    public function test_foreign_currency_without_native_price_is_not_treated_as_inr_catalog_base(): void
+    {
+        $this->sale('2026-11-03', ['currency' => 'USD', 'amount' => 2, 'ppv_pricing_snapshot' => null]);
+        $row = $this->report()['review_rows'][0];
+        $this->assertSame(0, $this->report()['totals'][0]['earned_cents']);
+        $this->postJson($this->base.'/owner-pricing/'.$row['id'].'/review', ['base_amount' => '2.00', 'owner_share_percent' => '70',
+            'gst_amount' => '0', 'platform_fee_amount' => '0', 'note' => 'Confirmed USD store receipt and native base.', 'request_id' => (string) Str::uuid()])->assertCreated();
+        $this->assertSame(140, $this->report()['totals'][0]['earned_cents']);
+    }
+
+    public function test_paise_rounding_conserves_the_collected_amount_in_preview_ledger_and_public_report(): void
+    {
+        DB::table('movie')->update(['ppv_amount' => '0.05', 'ppv_owner_share_percent' => 50, 'ppv_zostream_share_percent' => 50]);
+        $this->sale('2026-11-03', ['amount' => '0.05']);
+        $this->sale('2026-11-04', ['amount' => '0.05']);
+        $preview = app(\App\Services\PpvPricingService::class)->priceBreakdown(\App\Models\MovieModel::first(), 0.05);
+        $this->assertSame(0.03, $preview['content_owner_share_amount']);
+        $this->assertSame(0.02, $preview['zostream_share_amount']);
+        $totals = $this->report()['totals'][0];
+        $this->assertSame(6, $totals['earned_cents']);
+        $this->assertSame(4, $totals['zostream_cents']);
+        $this->assertSame($totals['collected_cents'], $totals['earned_cents'] + $totals['zostream_cents'] + $totals['gst_cents'] + $totals['platform_fee_cents']);
+        $this->get('/ppv/movie/movie-one')->assertOk()->assertViewHas('shareTotals', fn ($s) => $s[0]['content_owner_share'] === 0.06 && $s[0]['zostream_share'] === 0.04);
+    }
+
+    public function test_invalid_historical_review_and_wrong_content_cannot_change_owner_balances(): void
+    {
+        $this->sale('2026-11-03', ['ppv_pricing_snapshot' => null]);
+        $row = $this->report()['review_rows'][0];
+        $body = ['base_amount' => '1.00', 'owner_share_percent' => '70', 'gst_amount' => '0', 'platform_fee_amount' => '0',
+            'note' => 'Incorrect test pricing.', 'request_id' => (string) Str::uuid()];
+        $this->postJson($this->base.'/owner-pricing/'.$row['id'].'/review', $body)->assertUnprocessable();
+        DB::table('movie')->insert(['num' => 20, 'id' => 'other-movie', 'title' => 'Other']);
+        $this->postJson('/api/v4/admin/catalog/ppv/movie/other-movie/owner-pricing/'.$row['id'].'/review', [...$body, 'base_amount' => '100.00'])->assertNotFound();
+        $this->assertSame(0, DB::table('ppv_owner_pricing_reviews')->count());
+    }
+
+    public function test_actual_billing_order_keeps_its_quote_when_catalog_changes_during_gateway_creation(): void
+    {
+        Schema::create('n_subscriptions', function (Blueprint $t) {
+            $t->id();
+            $t->string('user_id');
+            $t->unsignedInteger('plan_id');
+            $t->boolean('is_active');
+            $t->dateTime('start_at');
+            $t->dateTime('end_at');
+            $t->string('expiry_mode')->nullable();
+        });
+        $razorpay = \Mockery::mock(\App\Http\Controllers\RazorpayController::class);
+        $razorpay->shouldReceive('createOrder')->once()->andReturnUsing(function () {
+            DB::table('movie')->update(['ppv_amount' => 200, 'ppv_owner_share_percent' => 50, 'ppv_zostream_share_percent' => 50]);
+
+            return response()->json(['ok' => true, 'order' => ['id' => 'quote-race-order']]);
+        });
+        $subscriptions = new \App\Http\Controllers\New\SubscriptionController($razorpay, \Mockery::mock(\App\Http\Controllers\NewStreamController::class));
+        $billing = new \App\Http\Controllers\Api\V4\BillingController($subscriptions, \Mockery::mock(\App\Http\Controllers\New\PaymentController::class));
+        $request = \Illuminate\Http\Request::create('/billing', 'POST', ['auth_user_id' => 'viewer', 'movie_id' => 'movie-one',
+            'app_payment_type' => 'ppv', 'amount' => 100, 'currency' => 'INR', 'payment_gateway' => 'razorpay']);
+        $response = $billing->createSubscription($request);
+        $this->assertSame(201, $response->getStatusCode());
+        $snapshot = json_decode(DB::table('n_payment_histories')->value('ppv_pricing_snapshot'), true);
+        $this->assertSame(10000, $snapshot['base_cents']);
+        $this->assertSame(7000, $snapshot['owner_cents']);
+        $this->assertStringNotContainsString('ppv_pricing_snapshot', $response->getContent());
+    }
+
+    public function test_fixing_previously_double_counted_sources_keeps_paid_records_and_exposes_the_credit(): void
+    {
+        $this->sale('2026-11-03', ['transaction_id' => 'actual-order']);
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'amount_paid' => 80, 'purchase_date' => '2026-11-03',
+            'payment_id' => 'old-distinct-order', 'ppv_pricing_snapshot' => $this->fixturePricingSnapshot()]);
+        $this->postJson($this->base.'/owner-payments', $this->payment(['amount' => '140.00']))->assertCreated();
+        DB::table('ppv_payment')->update(['payment_id' => 'actual-order']);
+        $totals = $this->report()['totals'][0];
+        $this->assertSame(7000, $totals['earned_cents']);
+        $this->assertSame(14000, $totals['paid_cents']);
+        $this->assertSame(-7000, $totals['balance_cents']);
+        $this->assertSame('Credit', $totals['status']);
+        $this->assertSame(1, DB::table('ppv_owner_payments')->count());
+        $this->assertSame(14000, (int) DB::table('ppv_owner_allocations')->sum('amount_cents'));
+    }
+
+    public function test_legacy_temp_payment_preserves_paise_and_its_checkout_snapshot(): void
+    {
+        Schema::create('temp_payments', function (Blueprint $t) {
+            $t->id();
+            foreach (['user_id', 'user_mail', 'transaction_id', 'device_type', 'payment_type', 'pg', 'content_id', 'plan'] as $column) {
+                $t->string($column)->nullable();
+            }
+            $t->decimal('amount', 12, 2);
+            $t->decimal('total_pay', 12, 2);
+            $t->integer('subscription_period');
+            $t->dateTime('created_at');
+            $t->json('ppv_pricing_snapshot')->nullable();
+        });
+        DB::table('movie')->update(['ppv_amount' => '0.05', 'ppv_owner_share_percent' => 50, 'ppv_zostream_share_percent' => 50]);
+        config(['app.api_key' => 'test-key']);
+        $request = \Illuminate\Http\Request::create('/temp-payment', 'POST', ['uid' => 'viewer', 'amount' => '0.05', 'total_pay' => '0.05',
+            'transaction_id' => 'legacy-paise', 'device_type' => 'mobile', 'payment_type' => 'PPV', 'subscription_period' => 7,
+            'pg' => 'razorpay', 'content_id' => 'movie-one', 'plan' => 'PPV']);
+        $request->headers->set('X-Api-Key', 'test-key');
+        $this->assertSame(201, app(\App\Http\Controllers\TempPayment::class)->storeTempPayment($request)->getStatusCode());
+        $pending = \App\Models\TempPaymentModel::first();
+        $this->assertSame('0.05', $pending->total_pay);
+        $this->assertSame(3, $pending->ppv_pricing_snapshot['owner_cents']);
+        $this->assertArrayNotHasKey('ppv_pricing_snapshot', $pending->toArray());
+    }
+
+    public function test_conflicting_purchase_snapshots_for_one_transaction_need_explicit_reconciliation(): void
+    {
+        $this->sale('2026-11-03', ['amount' => 100, 'transaction_id' => 'conflicting-order']);
+        $other = app(PpvPurchasePricing::class)->make('movie', 10, 'INR', 20000, 5000, 0, 0, 10000, true, 'checkout');
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'amount_paid' => 100, 'purchase_date' => '2026-11-03',
+            'payment_id' => 'conflicting-order', 'ppv_pricing_snapshot' => json_encode($other)]);
+        $report = $this->report();
+        $this->assertSame(0, $report['totals'][0]['earned_cents']);
+        $this->assertCount(1, $report['review_rows']);
+        $this->assertSame('transaction_amount_conflict', $report['review_rows'][0]['reason']);
+        $this->postJson($this->base.'/owner-pricing/'.$report['review_rows'][0]['id'].'/review', ['base_amount' => '100.00',
+            'owner_share_percent' => '70', 'gst_amount' => '0', 'platform_fee_amount' => '0', 'note' => 'Original receipt confirms the first checkout rate.',
+            'request_id' => (string) Str::uuid()])->assertCreated();
+        $this->assertSame(7000, $this->report()['totals'][0]['earned_cents']);
+        $this->assertCount(0, $this->report()['review_rows']);
+    }
+
+    public function test_gst_platform_fee_and_subscription_discount_do_not_reduce_original_owner_share(): void
+    {
+        $pricing = app(PpvPurchasePricing::class)->make('movie', 10, 'INR', 10000, 7000, 1800, 500, 10300, true, 'checkout');
+        $this->sale('2026-11-03', ['amount' => 103, 'ppv_pricing_snapshot' => json_encode($pricing)]);
+        $totals = $this->report()['totals'][0];
+        $this->assertSame(7000, $totals['earned_cents']);
+        $this->assertSame(1000, $totals['zostream_cents']);
+        $this->assertSame(2000, $totals['discount_cents']);
+        $this->assertSame(1800, $totals['gst_cents']);
+        $this->assertSame(500, $totals['platform_fee_cents']);
+        $this->assertSame(10300, $totals['earned_cents'] + $totals['zostream_cents'] + $totals['gst_cents'] + $totals['platform_fee_cents']);
     }
 }

@@ -64,6 +64,11 @@ class PpvPricingService
     /** Return the submitted price only when it matches a price this user may pay. */
     public function validatePurchaseAmount(string $userId, string $contentId, $submittedAmount): ?float
     {
+        return $this->quoteForPurchase($userId, $contentId, $submittedAmount)['amount'] ?? null;
+    }
+
+    public function quoteForPurchase(string $userId, string $contentId, $submittedAmount): ?array
+    {
         $item = $this->publishedPpvItem($contentId);
         if (! $item || ! is_numeric($submittedAmount)) {
             return null;
@@ -87,7 +92,8 @@ class PpvPricingService
         $submitted = round((float) $submittedAmount, 2);
         foreach (array_unique($allowedAmounts) as $allowed) {
             if (abs($submitted - $allowed) < 0.005) {
-                return $allowed;
+                $type = $item instanceof MovieModel ? 'movie' : ($item instanceof Episode ? 'episode' : 'season');
+                return ['amount' => $allowed, 'pricing_snapshot' => app(PpvPurchasePricing::class)->fromItem($item, $type, $allowed, 'INR')];
             }
         }
 
@@ -106,7 +112,8 @@ class PpvPricingService
         $ownerPercent = $shareEnabled ? min(100, max(0, (float) ($item->ppv_owner_share_percent ?? 0))) : 0.0;
         $totalCollected = round($base + $gst + $platformFee, 2);
         $shareBasis = $originalBase;
-        $zoGrossShare = round($shareBasis * $zoPercent / 100, 2);
+        $ownerShare = round($shareBasis * $ownerPercent / 100, 2);
+        $zoGrossShare = $shareEnabled ? round($shareBasis - $ownerShare, 2) : 0.0;
 
         return [
             'base_amount' => $base,
@@ -125,7 +132,7 @@ class PpvPricingService
             'zostream_gross_share_amount' => $zoGrossShare,
             'zostream_share_amount' => $shareEnabled ? round($zoGrossShare - $subscriptionDiscount, 2) : 0.0,
             'content_owner_share_percent' => $ownerPercent,
-            'content_owner_share_amount' => round($shareBasis * $ownerPercent / 100, 2),
+            'content_owner_share_amount' => $ownerShare,
             'share_basis_amount' => $shareBasis,
         ];
     }

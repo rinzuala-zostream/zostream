@@ -4,6 +4,7 @@ import { api, apiBlob } from '../lib/api';
 import StatusPanel from './StatusPanel.vue';
 import AdminIcon from './AdminIcon.vue';
 
+const emit = defineEmits(['updated']);
 const props = defineProps({ type: { type: String, required: true }, contentId: { type: [String, Number], required: true } });
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const group = ref('monthly');
@@ -17,6 +18,7 @@ const paidRequests = new Map();
 let hydrated = false;
 const report = ref(null);
 const loading = ref(false); const busy = ref(false); const error = ref(''); const message = ref('');
+const pricingDialog = ref(null); const pricingRow = ref(null); const pricingDraft = ref({}); const pricingError = ref('');
 const dialog = ref(null); const formError = ref(''); const payment = ref({});
 let loadVersion = 0;
 const endpoint = computed(() => `/admin/catalog/ppv/${encodeURIComponent(props.type)}/${encodeURIComponent(props.contentId)}`);
@@ -34,7 +36,8 @@ const range = computed(() => {
     return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
 });
 const money = (cents, currency) => new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(Number(cents) / 100);
-const payable = computed(() => (report.value?.totals || []).filter(t => t.balance_cents > 0));
+const payable = computed(() => (report.value?.totals || []).filter(t => t.balance_cents > 0 && !t.review_count));
+const reviewRows = computed(() => report.value?.review_rows || []);
 const currencyBalance = computed(() => paymentChoices.value.find(t => t.currency === payment.value.currency)?.balance_cents || 0);
 const closedOutstanding = computed(() => (report.value?.closed_outstanding || []).filter(t => t.balance_cents > 0));
 const dateLabel = (value, options = {}) => value ? new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', ...options, timeZone: 'UTC' }).format(new Date(`${String(value).slice(0, 10)}T00:00:00Z`)) : '—';
@@ -58,6 +61,7 @@ async function load() {
         const response = await api(`${endpoint.value}/owner-payments?${query}`, { cache: 'no-store' });
         if (version === loadVersion) {
             report.value = response.data;
+            emit('updated', response.data);
             if (!hydrated) {
                 hydrated = true;
                 settingsOpen.value = !response.data.schedule;
@@ -119,9 +123,24 @@ async function markPaid(period, total) {
     try {
         await api(`${endpoint.value}/owner-settlements/pay`, { method: 'POST', body: { ...body, request_id: paidRequests.get(signature) } });
         paidRequests.delete(signature);
-        message.value = period ? 'Period marked paid. The total outstanding balance has been updated.' : 'All outstanding periods for this owner and currency are paid.';
+        message.value = period ? 'Period marked paid. The total outstanding balance has been updated.' : (reviewRows.value.length ? 'Verified outstanding periods are paid. Purchases needing pricing review remain pending.' : 'All outstanding periods for this owner and currency are paid.');
         await load();
     } catch (reason) { error.value = reason.message; }
+    finally { busy.value = false; }
+}
+async function openPricingReview(row) {
+    pricingRow.value = row; pricingError.value = '';
+    pricingDraft.value = { request_id: crypto.randomUUID(), base_amount: '', owner_share_percent: '', gst_amount: '', platform_fee_amount: '', note: '' };
+    await nextTick(); pricingDialog.value.showModal();
+}
+async function savePricingReview() {
+    if (busy.value || !pricingRow.value) return;
+    busy.value = true; pricingError.value = '';
+    try {
+        await api(`${endpoint.value}/owner-pricing/${pricingRow.value.id}/review`, { method: 'POST', body: { ...pricingDraft.value } });
+        pricingDialog.value.close(); message.value = 'Historical pricing confirmed. Balances and invoices have been updated.';
+        await load();
+    } catch (reason) { pricingError.value = reason.message; }
     finally { busy.value = false; }
 }
 async function downloadInvoice(id, number) {
@@ -179,14 +198,19 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
                 <p v-if="report.undated_count">{{ report.undated_count }} sales have no recorded date. They are included in all-time totals but cannot be assigned to a period.</p>
             </div>
 
+            <details v-if="reviewRows.length" class="pricing-reviews" open>
+                <summary>{{ reviewRows.length }} purchases need pricing review</summary>
+                <p>Original purchase prices are missing or inconsistent. These amounts are excluded from verified share totals. Confirm the original price and share before paying the affected periods.</p>
+                <article v-for="row in reviewRows" :key="row.id"><div><b>{{ money(row.collected_cents, row.currency) }} collected</b><small>{{ dateLabel(row.date, { year: 'numeric' }) }} · {{ row.reference || `${row.source} #${row.id}` }}</small></div><button class="admin-secondary" :disabled="busy || loading || row.reason === 'ambiguous_transaction'" @click="openPricingReview(row)">Review pricing</button></article>
+            </details>
             <div class="owner-overview">
                 <div class="overview-heading"><h3>Payment overview</h3><span>All time · Includes the current period</span></div>
                 <article v-for="total in report.all_time" :key="total.currency" class="overview-currency">
                     <span v-if="report.all_time.length > 1" class="currency-label">{{ total.currency }}</span>
                     <div class="overview-metrics">
-                        <div><span>Total owner share</span><strong>{{ money(total.earned_cents, total.currency) }}</strong><small>Pek tur zawng zawng</small></div>
+                        <div><span>{{ total.review_count ? 'Verified owner share' : 'Total owner share' }}</span><strong>{{ money(total.earned_cents, total.currency) }}</strong><small>Pek tur zawng zawng</small></div>
                         <div><span>Total paid</span><strong>{{ money(total.paid_cents, total.currency) }}</strong><small>Pek tawh</small></div>
-                        <div class="outstanding-metric"><span>{{ total.balance_cents < 0 ? 'Owner credit' : 'Outstanding' }}</span><strong>{{ money(total.balance_cents, total.currency) }}</strong><small>La pek tur</small></div>
+                        <div class="outstanding-metric"><span>{{ total.review_count ? 'Awaiting pricing review' : (total.balance_cents < 0 ? 'Owner credit' : 'Outstanding') }}</span><strong>{{ total.review_count ? '—' : money(total.balance_cents, total.currency) }}</strong><small>La pek tur</small></div>
                     </div>
                 </article>
                 <div v-if="!report.all_time.length" class="overview-empty">
@@ -219,16 +243,16 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
                                 <b>{{ periodLabel(period) }}</b><small>{{ period.cadence === 'weekly' ? 'Weekly' : 'Monthly' }} · {{ dateLabel(period.starts_on) }} – {{ dateLabel(period.ends_on) }}</small>
                                 <small v-if="period.owner_name !== report.schedule.owner_name">{{ period.owner_name }}</small>
                                 <button v-if="period.invoice_id" class="invoice-link" :disabled="busy || loading" @click="downloadSaved({ id: period.invoice_id, number: period.invoice_number })"><AdminIcon name="file" />Invoice PDF</button>
-                                <small v-else class="live-note">Invoice after {{ dateLabel(period.ends_on) }}</small>
+                                <small v-else class="live-note">{{ period.review_count ? 'Review pricing to issue invoice' : `Invoice after ${dateLabel(period.ends_on)}` }}</small>
                             </header>
-                            <div v-if="!period.totals.length" class="period-empty"><span>No earnings in this period</span><span class="settlement-status" :data-status="period.status">{{ period.closed_at ? period.status : 'In progress' }}</span></div>
+                            <div v-if="!period.totals.length" class="period-empty"><span>No earnings in this period</span><span class="settlement-status" :data-status="period.status">{{ period.review_count ? 'Needs review' : (period.closed_at ? period.status : 'In progress') }}</span></div>
                             <div v-for="total in period.totals" :key="total.currency" class="settlement-line">
-                                <div class="period-amount"><small>Owner share</small><b>{{ money(total.earned_cents,total.currency) }}</b><span v-if="period.totals.length > 1">{{ total.currency }}</span></div>
+                                <div class="period-amount"><small>Owner share</small><b>{{ total.review_count ? 'Awaiting review' : money(total.earned_cents,total.currency) }}</b><span v-if="period.totals.length > 1">{{ total.currency }}</span></div>
                                 <div class="period-amount"><small>Paid</small><b>{{ money(total.paid_cents,total.currency) }}</b></div>
-                                <div class="period-amount period-balance"><small>Outstanding</small><b>{{ money(total.balance_cents,total.currency) }}</b><span v-if="period.closed_at && (period.invoice_totals?.find(row => row.currency === total.currency)?.earned_cents || 0) !== total.earned_cents" class="adjustment-note" title="Includes a sale or refund adjustment after the original invoice was issued.">Adjusted after invoice</span></div>
+                                <div class="period-amount period-balance"><small>Outstanding</small><b>{{ total.review_count ? '—' : money(total.balance_cents,total.currency) }}</b><span v-if="period.closed_at && (period.invoice_totals?.find(row => row.currency === total.currency)?.earned_cents || 0) !== total.earned_cents" class="adjustment-note" title="Includes a sale or refund adjustment after the original invoice was issued.">Adjusted after invoice</span></div>
                                 <div class="period-footer">
-                                    <div class="period-status"><span class="settlement-status" :data-status="period.closed_at ? total.status : 'In progress'">{{ period.closed_at ? total.status : 'In progress' }}</span></div>
-                                    <div class="settlement-buttons"><template v-if="period.closed_at && total.balance_cents > 0"><button class="partial-button" :disabled="busy || loading" @click="openPayment(period, total)">Partial</button><button class="admin-primary" :disabled="busy || loading" @click="markPaid(period, total)">Mark as paid</button></template></div>
+                                    <div class="period-status"><span class="settlement-status" :data-status="period.review_count ? 'Needs review' : (period.closed_at ? total.status : 'In progress')">{{ period.review_count ? 'Needs review' : (period.closed_at ? total.status : 'In progress') }}</span></div>
+                                    <div class="settlement-buttons"><template v-if="period.closed_at && !period.review_count && total.balance_cents > 0"><button class="partial-button" :disabled="busy || loading" @click="openPayment(period, total)">Partial</button><button class="admin-primary" :disabled="busy || loading" @click="markPaid(period, total)">Mark as paid</button></template></div>
                                 </div>
                             </div>
                         </article>
@@ -243,7 +267,7 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
                     <div class="period-picker"><button class="date-step" aria-label="Previous period" :disabled="busy || !range" @click="movePeriod(-1)">←</button><label>Period containing<input v-model="anchor" type="date" :disabled="busy"></label><button class="date-step" aria-label="Next period" :disabled="busy || !range" @click="movePeriod(1)">→</button></div>
                 </div>
                 <div v-if="range" class="selected-period"><span>Selected period</span><b>{{ dateLabel(range.start, { year: 'numeric' }) }} – {{ dateLabel(range.end, { year: 'numeric' }) }}</b><small>India time</small></div>
-                <div v-for="total in report.totals" :key="total.currency" class="history-summary"><div><span>Owner share</span><b>{{ money(total.earned_cents,total.currency) }}</b></div><div><span>Paid</span><b>{{ money(total.paid_cents,total.currency) }}</b></div><div><span>Outstanding</span><b>{{ money(total.balance_cents,total.currency) }}</b></div></div>
+                <div v-for="total in report.totals" :key="total.currency" class="history-summary"><div><span>Owner share</span><b>{{ total.review_count ? 'Awaiting review' : money(total.earned_cents,total.currency) }}</b></div><div><span>Paid</span><b>{{ money(total.paid_cents,total.currency) }}</b></div><div><span>Outstanding</span><b>{{ total.review_count ? '—' : money(total.balance_cents,total.currency) }}</b></div></div>
                 <div class="history-action"><span>{{ report.payments.length }} payments applied to this period</span><button class="admin-secondary" :disabled="busy || loading || !payable.length" @click="openPayment()">Partial payment</button></div>
                 <div v-if="!report.totals.length" class="history-empty">No owner earnings for this period.</div>
                 <div v-else-if="!report.payments.length" class="history-empty">No payments applied to this period.</div>
@@ -257,6 +281,21 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
             </section>
         </template>
 
+        <dialog ref="pricingDialog" class="payment-dialog" aria-labelledby="pricing-review-title" @cancel="busy && $event.preventDefault()">
+            <form @submit.prevent="savePricingReview">
+                <header><h2 id="pricing-review-title">Confirm original pricing</h2><button class="close-button" type="button" aria-label="Close pricing review" :disabled="busy" @click="pricingDialog.close()"><AdminIcon name="x" /></button></header>
+                <p v-if="pricingRow" class="dialog-description">{{ money(pricingRow.collected_cents, pricingRow.currency) }} was collected on {{ dateLabel(pricingRow.date, { year: 'numeric' }) }}. Use the original order or owner agreement to confirm these amounts in {{ pricingRow.currency }}.</p>
+                <StatusPanel tone="error" :message="pricingError" />
+                <fieldset :disabled="busy">
+                    <label>Original PPV base<input v-model="pricingDraft.base_amount" type="number" min="0" step="0.01" required></label>
+                    <label>Owner share %<input v-model="pricingDraft.owner_share_percent" type="number" min="0" max="100" step="0.01" required></label>
+                    <label>GST amount<input v-model="pricingDraft.gst_amount" type="number" min="0" step="0.01" required></label>
+                    <label>Platform fee amount<input v-model="pricingDraft.platform_fee_amount" type="number" min="0" step="0.01" required></label>
+                    <label class="wide">Evidence / reason<textarea v-model="pricingDraft.note" maxlength="2000" rows="3" placeholder="Order, invoice or agreement used to confirm the original pricing" required></textarea></label>
+                </fieldset>
+                <footer><button class="admin-secondary" type="button" :disabled="busy" @click="pricingDialog.close()">Cancel</button><button class="admin-primary" :disabled="busy">{{ busy ? 'Saving…' : 'Confirm pricing' }}</button></footer>
+            </form>
+        </dialog>
         <dialog ref="dialog" class="payment-dialog" aria-labelledby="owner-payment-title" @cancel="busy && $event.preventDefault()" @click="!busy && $event.target === dialog && dialog.close()">
             <form @submit.prevent="savePayment">
                 <header><div><span class="eyebrow">OWNER SETTLEMENT</span><h2 id="owner-payment-title">Partial payment</h2></div><button class="close-button" type="button" aria-label="Close" :disabled="busy" @click="dialog.close()"><AdminIcon name="x" /></button></header>
@@ -324,6 +363,13 @@ watch(() => [props.type, props.contentId, anchor.value, group.value], () => { me
 .owner-message { margin: 0 0 14px; color: var(--owner-positive); font-size: 12px; line-height: 1.6; }
 .owner-notices { margin: 18px 24px 0; border-left: 2px solid #ca9c4a; padding-left: 12px; color: #ca9c4a; font-size: 12px; line-height: 1.6; }
 .owner-notices p { margin: 5px 0; }
+.pricing-reviews { margin: 18px 24px 0; padding: 16px; border: 1px solid #ca9c4a55; border-radius: 12px; }
+.pricing-reviews summary { cursor: pointer; color: #ca9c4a; font-size: 13px; font-weight: 650; }
+.pricing-reviews > p { color: var(--a-muted); font-size: 12px; line-height: 1.6; }
+.pricing-reviews article { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--a-line); }
+.pricing-reviews b { font-size: 12px; }
+.pricing-reviews small { display: block; color: var(--a-muted); font-size: 11px; margin-top: 5px; }
+.settlement-status[data-status="Needs review"] { color: #ca9c4a; background: #ca9c4a12; }
 .owner-overview { padding: 22px 24px; }
 .overview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .overview-heading h3 { margin: 0; font-size: 13px; font-weight: 650; }

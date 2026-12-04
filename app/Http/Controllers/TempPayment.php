@@ -41,7 +41,7 @@ class TempPayment extends Controller
                 'plan' => 'required|string',
             ]);
 
-            TempPaymentModel::insert([
+            $data = [
                 'user_id' => $validated['uid'],
                 'user_mail' => $validated['user_mail'] ?? null,
                 'amount' => $validated['amount'],
@@ -54,7 +54,13 @@ class TempPayment extends Controller
                 'content_id' => $validated['content_id'] ?? null,
                 'total_pay' => $validated['total_pay'],
                 'plan' => $validated['plan'],
-            ]);
+            ];
+            if (($validated['payment_type'] ?? '') === 'PPV' && \Illuminate\Support\Facades\Schema::hasColumn('temp_payments', 'ppv_pricing_snapshot')) {
+                $snapshot = app(\App\Services\PpvPurchasePricing::class)->capture((string) ($validated['content_id'] ?? ''), $validated['total_pay']);
+                $snapshot = $snapshot && $snapshot['discount_cents'] === 0 ? $snapshot : null;
+                $data['ppv_pricing_snapshot'] = $snapshot ? json_encode($snapshot, JSON_THROW_ON_ERROR) : null;
+            }
+            TempPaymentModel::insert($data);
 
             return response()->json([
                 'status' => 'success',

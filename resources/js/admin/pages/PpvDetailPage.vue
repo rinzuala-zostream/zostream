@@ -9,6 +9,7 @@ import { api } from '../lib/api';
 import { deviceTypeLabel } from '../lib/platforms';
 
 const route = useRoute();
+const ownerReport = ref(null);
 const detail = ref(null); const purchases = ref({ data: [], current_page: 1, last_page: 1, total: 0 });
 const purchaseSummary = ref({ purchase_count: 0, total_amount: 0, currency_totals: [] });
 const userIdSearch = ref('');
@@ -26,37 +27,24 @@ const totalAmountLabel = computed(() => {
     const totals = purchaseSummary.value.currency_totals || [];
     return totals.length > 1 ? 'Multiple currencies' : money(purchaseSummary.value.total_amount, totals[0]?.currency || 'INR');
 });
-const allTimeShareTotals = computed(() => {
-    const pricing = detail.value?.price_breakdown;
-    if (!pricing?.share_enabled) return [];
-    const feesPerPurchase = Number(pricing.gst_amount || 0) + Number(pricing.platform_fee_amount || 0);
-    const basePerPurchase = Number(pricing.share_basis_amount || 0);
-    return (purchaseSummary.value.currency_totals || []).map((row) => {
-        const count = Number(row.purchase_count || 0);
-        const totalCollected = Number(row.total_amount || 0);
-        const shareableCollected = Math.max(0, totalCollected - feesPerPurchase * count);
-        const grossBaseTotal = basePerPurchase * count;
-        const zoGrossShare = grossBaseTotal * Number(pricing.zostream_share_percent || 0) / 100;
-        const ownerShare = grossBaseTotal * Number(pricing.content_owner_share_percent || 0) / 100;
-        const zoShare = shareableCollected - ownerShare;
-        return {
-            currency: row.currency || 'INR', count, totalCollected, shareableCollected,
-            zoGrossShare, subscriptionDiscount: zoGrossShare - zoShare, zoShare, ownerShare,
-        };
-    });
-});
-
+const allTimeShareTotals = computed(() => (ownerReport.value?.all_time || []).map(row => ({
+    currency: row.currency, count: row.purchase_count || 0, reviewCount: row.review_count || 0,
+    totalCollected: row.collected_cents / 100,
+    shareableCollected: (row.collected_cents - row.gst_cents - row.platform_fee_cents) / 100,
+    zoGrossShare: row.zostream_gross_cents / 100, subscriptionDiscount: row.discount_cents / 100,
+    zoShare: row.zostream_cents / 100, ownerShare: row.earned_cents / 100,
+})));
 async function loadPurchases(page = 1) {
     purchaseLoading.value = true; purchaseError.value = '';
     try {
         const ids = (detail.value?.purchase_content_ids || []).join(',');
-        const query = new URLSearchParams({ page: String(page), per_page: '20', content_ids: ids, user_id: userIdSearch.value.trim() });
+        const query = new URLSearchParams({ page: String(page), per_page: '20', content_ids: ids, type: String(route.params.type), id: String(route.params.id), user_id: userIdSearch.value.trim() });
         const response = await api(`/admin/catalog/ppv/purchases?${query}`, { cache: 'no-store' }); purchases.value = response.data; purchaseSummary.value = response.summary || purchaseSummary.value;
     } catch (reason) { purchaseError.value = reason.message || 'Could not load purchase history.'; }
     finally { purchaseLoading.value = false; }
 }
 async function load() {
-    loading.value = true; error.value = ''; detail.value = null;
+    loading.value = true; error.value = ''; detail.value = null; ownerReport.value = null;
     try { detail.value = (await api(`/admin/catalog/ppv/${route.params.type}/${encodeURIComponent(route.params.id)}`, { cache: 'no-store' })).data; await loadPurchases(1); }
     catch (reason) { error.value = reason.message || 'Could not load PPV item details.'; }
     finally { loading.value = false; }
@@ -107,16 +95,16 @@ watch(() => [route.params.type, route.params.id], load);
                     <div><dt>{{ detail.price_breakdown.platform_fee_enabled ? 'Platform fee added' : 'Platform fee (off)' }}</dt><dd>{{ money(detail.price_breakdown.platform_fee_amount) }}</dd></div>
                     <div class="ppv-breakdown-total"><dt>Customer pays</dt><dd>{{ money(detail.price_breakdown.total_collect_amount) }}</dd></div>
                 </dl>
-                <div v-if="detail.price_breakdown.share_enabled" class="ppv-share-breakdown">
+                <div v-if="detail.price_breakdown.share_enabled || allTimeShareTotals.length" class="ppv-share-breakdown">
                     <div class="ppv-split-source"><span>Collected amount available for sharing</span><b>{{ money(detail.price_breakdown.shareable_collected_amount) }}</b><small>Customer payment {{ money(detail.price_breakdown.total_collect_amount) }} − GST {{ money(detail.price_breakdown.gst_amount) }} − platform fee {{ money(detail.price_breakdown.platform_fee_amount) }}.</small></div>
                     <div class="ppv-all-time-shares">
-                        <header><div><b>Share totals from all successful purchases</b><small>{{ purchaseSummary.purchase_count || 0 }} purchases · calculated from recorded payments using the current PPV base and fee settings</small></div></header>
-                        <p v-if="!allTimeShareTotals.length" class="ppv-no-share-totals">No completed purchases to calculate share totals.</p>
+                        <header><div><b>Verified purchase share totals</b><small>Purchase-time shares from the same records used for owner payments. Free grants and duplicate transactions are excluded.</small></div></header>
+                        <p v-if="!ownerReport" class="ppv-no-share-totals">Loading verified share totals…</p><p v-else-if="!allTimeShareTotals.length" class="ppv-no-share-totals">No verified share totals available.</p>
                         <article v-for="shares in allTimeShareTotals" :key="shares.currency" class="ppv-share-card">
-                            <h3>{{ shares.currency }} · {{ shares.count }} purchases</h3>
+                            <h3>{{ shares.currency }} · {{ shares.count }} verified purchases</h3><p v-if="shares.reviewCount">{{ shares.reviewCount }} purchases await original pricing review and are excluded from these totals.</p>
                             <div class="ppv-share-results">
-                                <section><span>Zo Stream share · {{ detail.price_breakdown.zostream_share_percent }}%</span><b>{{ money(shares.zoShare, shares.currency) }}</b><small>Base share {{ money(shares.zoGrossShare, shares.currency) }} − subscription discounts {{ money(shares.subscriptionDiscount, shares.currency) }}</small></section>
-                                <section><span>Content owner share · {{ detail.price_breakdown.content_owner_share_percent }}%</span><b>{{ money(shares.ownerShare, shares.currency) }}</b><small>Calculated from {{ shares.count }} × PPV base {{ money(detail.price_breakdown.share_basis_amount, shares.currency) }}</small></section>
+                                <section><span>Zo Stream share</span><b>{{ money(shares.zoShare, shares.currency) }}</b><small>Base share {{ money(shares.zoGrossShare, shares.currency) }} − subscription discounts {{ money(shares.subscriptionDiscount, shares.currency) }}</small></section>
+                                <section><span>Content owner share</span><b>{{ money(shares.ownerShare, shares.currency) }}</b><small>Sum of purchase-time owner shares, rounded per purchase</small></section>
                             </div>
                             <small class="ppv-share-collected">Collected {{ money(shares.totalCollected, shares.currency) }} · Available for sharing after GST and platform fee {{ money(shares.shareableCollected, shares.currency) }}</small>
                         </article>
@@ -124,7 +112,7 @@ watch(() => [route.params.type, route.params.id], load);
                 </div>
                 <p v-else class="ppv-breakdown-note">Revenue split is not configured for this item.</p>
             </section>
-            <PpvOwnerPayments :key="`${route.params.type}-${route.params.id}`" :type="String(route.params.type)" :content-id="String(route.params.id)" />
+            <PpvOwnerPayments :key="`${route.params.type}-${route.params.id}`" :type="String(route.params.type)" :content-id="String(route.params.id)" @updated="ownerReport = $event" />
             <section v-if="route.params.type === 'parent' && item.seasons?.length" class="admin-table-card ppv-season-episodes"><header><b>PPV season and episode details</b><span>{{ item.seasons.length }} seasons</span></header><div class="ppv-parent-seasons"><article v-for="season in item.seasons" :key="season.id || season.num"><h3>Season {{ season.season_number }} · {{ season.title || `Season ${season.season_number}` }}<small>{{ season.isPayPerView ? `Full season · ${money(season.amount)}` : `${season.ppv_episode_count || 0} PPV episodes` }}</small></h3><p v-if="season.price_breakdown" class="ppv-inline-breakdown">Base {{ money(season.price_breakdown.base_amount) }} · Collected {{ money(season.price_breakdown.total_collect_amount) }} · GST {{ season.price_breakdown.gst_enabled ? `${money(season.price_breakdown.gst_amount)} (${season.price_breakdown.gst_percent}%)` : 'off' }} · Platform fee {{ season.price_breakdown.platform_fee_enabled ? money(season.price_breakdown.platform_fee_amount) : 'off' }}<template v-if="season.price_breakdown.share_enabled"> · Zo Stream {{ season.price_breakdown.zostream_share_percent }}% ({{ money(season.price_breakdown.zostream_share_amount) }}) · Owner {{ season.price_breakdown.content_owner_share_percent }}% ({{ money(season.price_breakdown.content_owner_share_amount) }})</template></p><div v-if="season.episodes?.length" class="admin-table-scroll"><table><thead><tr><th>Episode</th><th>Title</th><th>PPV amount</th></tr></thead><tbody><tr v-for="episode in season.episodes" :key="episode.id || episode.num"><td>{{ episode.episode_number }}</td><td>{{ episode.title || `Episode ${episode.episode_number}` }}<small v-if="episode.price_breakdown" class="ppv-row-breakdown">Base {{ money(episode.price_breakdown.base_amount) }} · Collected {{ money(episode.price_breakdown.total_collect_amount) }} · GST {{ episode.price_breakdown.gst_enabled ? `${money(episode.price_breakdown.gst_amount)} (${episode.price_breakdown.gst_percent}%)` : 'off' }} · Platform fee {{ episode.price_breakdown.platform_fee_enabled ? money(episode.price_breakdown.platform_fee_amount) : 'off' }}<template v-if="episode.price_breakdown.share_enabled"> · Zo Stream {{ episode.price_breakdown.zostream_share_percent }}% ({{ money(episode.price_breakdown.zostream_share_amount) }}) · Owner {{ episode.price_breakdown.content_owner_share_percent }}% ({{ money(episode.price_breakdown.content_owner_share_amount) }})</template></small></td><td>{{ money(episode.amount) }}</td></tr></tbody></table></div><div v-else class="admin-empty">No individually priced PPV episodes.</div></article></div></section>
             <section v-if="route.params.type === 'season' && item.episodes?.length" class="admin-table-card ppv-season-episodes"><header><b>PPV episodes in this season</b><span>{{ item.episodes.length }} episodes</span></header><div class="admin-table-scroll"><table><thead><tr><th>Episode</th><th>Title</th><th>PPV amount</th></tr></thead><tbody><tr v-for="episode in item.episodes" :key="episode.id || episode.num"><td>{{ episode.episode_number }}</td><td>{{ episode.title || `Episode ${episode.episode_number}` }}<small v-if="episode.price_breakdown" class="ppv-row-breakdown">Base {{ money(episode.price_breakdown.base_amount) }} · Collected {{ money(episode.price_breakdown.total_collect_amount) }} · GST {{ episode.price_breakdown.gst_enabled ? `${money(episode.price_breakdown.gst_amount)} (${episode.price_breakdown.gst_percent}%)` : 'off' }} · Platform fee {{ episode.price_breakdown.platform_fee_enabled ? money(episode.price_breakdown.platform_fee_amount) : 'off' }}<template v-if="episode.price_breakdown.share_enabled"> · Zo Stream {{ episode.price_breakdown.zostream_share_percent }}% ({{ money(episode.price_breakdown.zostream_share_amount) }}) · Owner {{ episode.price_breakdown.content_owner_share_percent }}% ({{ money(episode.price_breakdown.content_owner_share_amount) }})</template></small></td><td>{{ money(episode.amount) }}</td></tr></tbody></table></div></section>
             <section class="admin-table-card ppv-detail-purchases">
