@@ -56,13 +56,14 @@ test('weekly requests use Monday through Sunday and monthly requests use calenda
     globalThis.__ownerApi = async path => { paths.push(path); return { data: report }; };
     const { root, app } = await mount();
     try {
+        button(root, 'Payment history').props.onClick(); await settle();
         input(root, 'Period containing').props['onUpdate:modelValue']('2026-11-04'); await settle();
         let query = new URL('https://example.test' + paths.at(-1)).searchParams;
         assert.equal(query.get('start'), '2026-11-01'); assert.equal(query.get('end'), '2026-11-30');
         button(root, 'Weekly').props.onClick(); await settle();
         query = new URL('https://example.test' + paths.at(-1)).searchParams;
         assert.equal(query.get('start'), '2026-11-02'); assert.equal(query.get('end'), '2026-11-08');
-        assert.match(text(root), /La pek tur/); assert.match(text(root), /Partially paid/);
+        assert.match(text(root), /La pek tur/); assert.match(text(root), /View by/);
         find(root, el => el.props['aria-label'] === 'Previous period').props.onClick(); await settle();
         query = new URL('https://example.test' + paths.at(-1)).searchParams;
         assert.equal(query.get('start'), '2026-10-26'); assert.equal(query.get('end'), '2026-11-01');
@@ -81,6 +82,7 @@ test('payment retry preserves its idempotency key and draft; duplicate submits a
     };
     const { root, app } = await mount();
     try {
+        button(root, 'Payment history').props.onClick(); await settle();
         input(root, 'Period containing').props['onUpdate:modelValue']('2026-11-04'); await settle();
         await button(root, 'Partial payment').props.onClick(); await settle();
         const dialog = find(root, el => el.tag === 'dialog'); assert.equal(dialog.open, true);
@@ -108,6 +110,7 @@ test('stale reports cannot overwrite the currently selected period and an empty 
     };
     const { root, app } = await mount();
     try {
+        button(root, 'Payment history').props.onClick(); await settle();
         input(root, 'Period containing').props['onUpdate:modelValue']('2026-10-04'); await settle();
         input(root, 'Period containing').props['onUpdate:modelValue']('2026-09-04'); await settle();
         pending({ data: report }); await settle();
@@ -140,8 +143,9 @@ test('saving the schedule sends only owner and cadence so the server derives the
         input(root, 'Payment schedule').props['onUpdate:modelValue']('weekly');
         find(root, el => el.tag === 'form' && text(el).includes('Start automatic records')).props.onSubmit({ preventDefault() {} }); await settle();
         assert.deepEqual(writes, [{ cadence: 'weekly', owner_name: 'Studio One' }]);
-        assert.match(text(root), /Weekly schedule · Studio One/);
+        assert.match(text(root), /Studio One Weekly schedule/);
         assert.doesNotMatch(text(root), /First period containing/);
+        button(root, 'Payment settings').props.onClick(); await settle();
         assert.match(text(root), /first successful PPV purchase/);
         assert.match(text(root), /Schedule saved/);
     } finally { app.unmount(); }
@@ -217,5 +221,27 @@ test('a saved schedule without purchases displays a waiting state without invent
         assert.match(text(root), /Waiting for the first successful PPV purchase/);
         assert.equal(button(root, 'Mark as paid'), undefined);
         assert.equal(button(root, 'Pay all outstanding'), undefined);
+    } finally { app.unmount(); }
+});
+
+
+test('schedule settings and report filters have distinct controls and switching record tabs makes no writes', async () => {
+    const writes = []; let reads = 0;
+    globalThis.__ownerApi = async (path, options) => { if (options.method) writes.push(options); else reads++; return { data: scheduled() }; };
+    const { root, app } = await mount();
+    try {
+        assert.equal(button(root, 'Monthly'), undefined);
+        assert.equal(find(root, el => el.tag === 'select'), find(find(root, el => el.tag === 'dialog'), el => el.tag === 'select'));
+        assert.ok(button(root, 'Mark as paid'));
+        button(root, 'Invoices').props.onClick(); await settle();
+        assert.equal(button(root, 'Mark as paid'), undefined);
+        assert.match(text(root), /No invoices yet/);
+        button(root, 'Payment history').props.onClick(); await settle();
+        assert.ok(button(root, 'Monthly')); assert.match(text(root), /View by/);
+        assert.equal(find(root, el => el.props['aria-controls'] === 'owner-pane-history').props['aria-selected'], true);
+        button(root, 'Payment settings').props.onClick(); await settle();
+        assert.ok(input(root, 'Payment schedule'));
+        assert.equal(input(root, 'Content owner / payee').value, 'Content Owner');
+        assert.equal(reads, 1); assert.equal(writes.length, 0);
     } finally { app.unmount(); }
 });
