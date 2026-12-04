@@ -21,6 +21,14 @@ class MemoryChatStore extends FirebaseChatStore
 
     public array $queries = [];
 
+    public array $writtenPaths = [];
+
+    public array $writtenValues = [];
+
+    public int $updateCalls = 0;
+
+    public int $cursorTransactions = 0;
+
     private int $cursor = 0;
 
     public function get(string $path): mixed
@@ -32,7 +40,10 @@ class MemoryChatStore extends FirebaseChatStore
 
     public function update(array $values): void
     {
+        $this->updateCalls++;
         foreach ($values as $path => $value) {
+            $this->writtenPaths[] = $path;
+            $this->writtenValues[$path] = $value;
             $path = str_replace('/', '.', $path);
             if ($value === null) {
                 \Illuminate\Support\Arr::forget($this->data, $path);
@@ -44,6 +55,7 @@ class MemoryChatStore extends FirebaseChatStore
 
     public function nextCursor(): int
     {
+        $this->cursorTransactions++;
         return $this->cursor = max(now()->valueOf() * 1000, $this->cursor + 1);
     }
 
@@ -136,6 +148,166 @@ class ChatApiTest extends TestCase
         return $this->asUser($uid)->postJson("/api/v2/chat/rooms/$room/messages", array_merge(['room_id' => $room, 'body' => 'Hello', 'request_id' => (string) Str::uuid()], $extra));
     }
 
+    public function test_shared_change_stream_dual_mode_and_gated_fanout_costs(): void
+    {
+        $sizes = [2, 20, 100, 1000, 6000];
+        $modes = [
+            'legacy' => [false, false],
+            'dual' => [true, false],
+            'shared_only' => [true, true],
+        ];
+        $measurements = [];
+
+        foreach ($modes as $mode => [$shared, $sharedOnly]) {
+            config([
+                'services.chat.shared_room_events_enabled' => $shared,
+                'services.chat.shared_room_events_only' => $sharedOnly,
+                'services.chat.shared_room_events_compatibility_verified' => $sharedOnly,
+                'services.chat.shared_room_events_publication_safe' => $shared,
+                'services.chat.realtime_unread_enabled' => true,
+            ]);
+            foreach ($sizes as $size) {
+                $members = ['alice' => ['active' => true, 'can_send' => true]];
+                for ($i = 1; $i < $size; $i++) {
+                    $member = $i === 1 ? 'bob' : 'member-'.$i;
+                    $members[$member] = ['active' => true, 'can_send' => true];
+                }
+                $this->store->data = ['rooms' => ['global' => [
+                    'state' => ['active' => true, 'can_send' => true, 'room_type' => 'global', 'sync_cursor' => 0],
+                    'members' => $members,
+                ]]];
+                $this->store->gets = [];
+                $this->store->writtenPaths = [];
+                $this->store->writtenValues = [];
+                $this->store->updateCalls = 0;
+                $this->store->cursorTransactions = 0;
+                DB::flushQueryLog();
+                DB::enableQueryLog();
+
+                $this->send('alice')->assertCreated();
+
+                $legacyWrites = count(array_filter($this->store->writtenPaths, fn ($path) =>
+                    str_starts_with($path, 'user_sync_events/') || str_starts_with($path, 'user_account_events/')));
+                $sharedWrites = count(array_filter($this->store->writtenPaths, fn ($path) =>
+                    str_starts_with($path, 'rooms/global/change_events/')));
+                $fullMemberReads = count(array_filter($this->store->gets, fn ($path) => $path === 'rooms/global/members'));
+                $sharedPath = 'rooms/global/change_events/'.FirebaseChatStore::key((int) (data_get($this->store->data, 'rooms.global.state.sync_cursor') ?? 0));
+                $sharedPayload = $this->store->writtenValues[$sharedPath] ?? null;
+                $measurements[$mode][$size] = [
+                    'total_rtdb_leaf_writes' => count($this->store->writtenPaths),
+                    'shared_event_payload_bytes' => $sharedPayload === null ? 0 : strlen(json_encode($sharedPayload, JSON_UNESCAPED_SLASHES)),
+                    'legacy_event_leaves' => $legacyWrites,
+                    'shared_event_leaves' => $sharedWrites,
+                    'full_member_reads' => $fullMemberReads,
+                    'firebase_get_calls' => count($this->store->gets),
+                    'firebase_update_calls' => $this->store->updateCalls,
+                    'global_cursor_transactions' => $this->store->cursorTransactions,
+                    'sql_queries' => count(DB::getQueryLog()),
+                ];
+                DB::disableQueryLog();
+
+                $this->assertSame($sharedOnly ? 0 : 2 * $size, $legacyWrites, "$mode legacy fanout at size $size");
+                $this->assertSame($shared ? 1 : 0, $sharedWrites, "$mode shared event at size $size");
+                $this->assertSame($sharedOnly ? 0 : 1, $fullMemberReads, "$mode member collection read at size $size");
+                if ($shared) {
+                    $event = $this->store->get('rooms/global/change_events/'.FirebaseChatStore::key((int) $this->store->get('rooms/global/state/sync_cursor')));
+                    $this->assertNotNull($event);
+                    $this->assertArrayNotHasKey('body', $event);
+                    $this->assertArrayNotHasKey('sender_name', $event);
+                    $this->assertTrue(isset($this->store->get('rooms/global/state')['change_event_cursor']));
+                }
+                if ($size === 2 && $shared && ! $sharedOnly) {
+                    $knownMessageId = (string) data_get($this->store->data, 'rooms.global.last_message_id');
+                    $this->store->queries = [];
+                    $this->asUser('alice')->getJson('/api/v2/chat/rooms/global/sync?cursor=0')->assertOk()
+                        ->assertJsonPath('data.events.0.kind', 'created');
+                    $this->assertSame('rooms/global/change_events', $this->store->queries[0]['path']);
+                    $this->store->queries = [];
+                    $knownResponse = $this->asUser('alice')->withHeader('X-Chat-Protocol', 'rtdb-2')
+                        ->getJson('/api/v2/chat/rooms/global/sync?cursor=0&known_message_ids='.$knownMessageId)->assertOk();
+                    $knownEvent = $knownResponse->json('data.events.0');
+                    $this->assertSame('created', $knownEvent['kind']);
+                    $this->assertArrayNotHasKey('message', $knownEvent);
+                    $this->store->queries = [];
+                    $legacySync = $this->asUser('bob')->withHeader('X-Chat-Protocol', 'legacy')
+                        ->getJson('/api/v2/chat/rooms/global/sync?cursor=0')->assertOk();
+                    $legacySync->assertJsonPath('data.events.0.kind', 'created');
+                    $this->assertSame('user_sync_events/bob/global', $this->store->queries[0]['path']);
+                }
+            }
+        }
+
+        // The feature switches do not change SQL identity/authentication work;
+        // member cardinality lives in RTDB and the shared-only path avoids its full read.
+        $this->assertSame(1, count(array_unique(array_column($measurements['shared_only'], 'sql_queries'))));
+        fwrite(STDERR, "CHAT_SEND_OPERATION_MATRIX ".json_encode($measurements, JSON_THROW_ON_ERROR).PHP_EOL);
+    }
+
+    public function test_shared_room_stream_orders_message_reaction_and_pin_revisions_without_bodies(): void
+    {
+        config([
+            'services.chat.shared_room_events_enabled' => true,
+            'services.chat.shared_room_events_only' => false,
+            'services.chat.shared_room_events_publication_safe' => true,
+        ]);
+        DB::table('admin_users')->insert(['admin_uid' => 'alice']);
+        $this->join('alice');
+        $this->join('bob');
+        $id = $this->send('alice')->assertCreated()->json('data.id');
+        $this->asUser('bob')->postJson("/api/v2/chat/rooms/global/messages/$id/reactions", ['emoji' => '🔥', 'active' => true])->assertOk();
+        $this->asUser('alice')->postJson("/api/v2/chat/rooms/global/messages/$id/pin")->assertOk();
+
+        $events = array_values($this->store->data['rooms']['global']['change_events']);
+        $this->assertCount(3, $events);
+        $this->assertSame(['created', 'reactions', 'pins'], array_column($events, 'kind'));
+        $this->assertSame([$id, $id, $id], array_column($events, 'message_id'));
+        $this->assertSame([1, 2, 3], array_column($events, 'sequence'));
+        foreach ($events as $event) {
+            $this->assertArrayNotHasKey('body', $event);
+            $this->assertArrayNotHasKey('sender_name', $event);
+        }
+        $this->assertSame(3, count($this->store->data['user_sync_events']['bob']['global']));
+    }
+
+    public function test_shared_only_requires_compatibility_attestation_and_upgraded_sync_recovers_across_rollback(): void
+    {
+        config([
+            'services.chat.shared_room_events_enabled' => true,
+            'services.chat.shared_room_events_only' => true,
+            'services.chat.shared_room_events_compatibility_verified' => false,
+            'services.chat.shared_room_events_publication_safe' => true,
+        ]);
+        $this->join('alice');
+        $this->join('bob');
+        $this->send('alice')->assertCreated();
+        $this->assertCount(1, $this->store->data['user_sync_events']['bob']['global']);
+
+        config([
+            'services.chat.shared_room_events_compatibility_verified' => true,
+            'services.chat.shared_room_events_publication_safe' => true,
+        ]);
+        $this->send('alice')->assertCreated();
+        $this->assertCount(2, $this->store->data['rooms']['global']['change_events']);
+        $this->assertCount(1, $this->store->data['user_sync_events']['bob']['global']);
+
+        // Roll back without deleting shared history; subsequent legacy fanout resumes.
+        config([
+            'services.chat.shared_room_events_enabled' => false,
+            'services.chat.shared_room_events_only' => false,
+        ]);
+        $this->send('alice')->assertCreated();
+        $this->assertCount(2, $this->store->data['user_sync_events']['bob']['global']);
+        $upgraded = $this->asUser('bob')->withHeader('X-Chat-Protocol', 'rtdb-2')
+            ->getJson('/api/v2/chat/rooms/global/sync?cursor=0')->assertOk();
+        $this->assertCount(3, $upgraded->json('data.events'));
+        $legacy = $this->asUser('bob')->withHeader('X-Chat-Protocol', 'legacy')
+            ->getJson('/api/v2/chat/rooms/global/sync?cursor=0')->assertStatus(409);
+        $barrier = (int) data_get($this->store->data, 'rooms.global.state.shared_only_through_cursor');
+        $legacyAfterBarrier = $this->asUser('bob')->withHeader('X-Chat-Protocol', 'legacy')
+            ->getJson('/api/v2/chat/rooms/global/sync?cursor='.$barrier)->assertOk();
+        $this->assertCount(1, $legacyAfterBarrier->json('data.events'));
+    }
+
     public function test_unread_index_backfills_legacy_history_once_and_keeps_exact_counts(): void
     {
         $updates = [];
@@ -172,6 +344,78 @@ class ChatApiTest extends TestCase
         // Cached unread data never bypasses the current access check.
         $this->store->update(['rooms/global/members/bob/active' => false]);
         $this->getJson('/api/v2/chat/unread')->assertOk()->assertJsonPath('data.rooms', []);
+    }
+
+    public function test_realtime_unread_contract_publishes_room_scoped_body_free_events_after_baseline(): void
+    {
+        config(['services.chat.realtime_unread_enabled' => true]);
+        $this->join('alice');
+        $this->join('bob');
+        $this->send('alice')->assertCreated();
+
+        $summary = $this->asUser('bob')->getJson('/api/v2/chat/unread')->assertOk()
+            ->assertJsonPath('data.firebase_realtime', true)
+            ->assertJsonPath('data.unread_protocol', 1)
+            ->assertJsonPath('data.rooms.0.unread_count', 1)
+            ->assertJsonPath('data.rooms.0.event_cursor', '1')
+            ->assertJsonPath('data.rooms.0.read_cursor', '0')
+            ->assertJsonPath('data.rooms.0.metadata_path', 'chat_v1/rooms/global/unread_events')
+            ->assertJsonPath('data.rooms.0.read_state_path', 'chat_v1/unread_state/bob/global')
+            ->assertJsonPath('data.user_rooms_path', 'chat_v1/user_rooms/bob');
+
+        $event = $this->store->get('rooms/global/unread_events/'.FirebaseChatStore::key(1));
+        $this->assertSame(['cursor', 'message_id', 'sender_id', 'kind', 'deleted'], array_keys($event));
+        $this->assertSame(['cursor' => 1, 'message_id' => $event['message_id'], 'sender_id' => 'alice', 'kind' => 'created', 'deleted' => false], $event);
+        $this->assertArrayNotHasKey('body', $event);
+        $this->assertSame(1, $this->store->get('unread_state/bob/global')['unread_count']);
+
+        // A message published after the baseline has the next room-local
+        // sequence even though the global message cursor is not contiguous.
+        $this->send('alice')->assertCreated();
+        $this->assertSame(2, $this->store->get('rooms/global/state/unread_event_cursor'));
+        $this->assertSame(2, $this->store->get('rooms/global/unread_events/'.FirebaseChatStore::key(2))['cursor']);
+        $this->asUser('bob')->getJson('/api/v2/chat/unread')->assertOk()
+            ->assertJsonPath('data.rooms.0.event_cursor', '2')
+            ->assertJsonPath('data.rooms.0.unread_count', 2);
+    }
+
+    public function test_realtime_read_state_is_monotonic_and_multi_device_visible(): void
+    {
+        config(['services.chat.realtime_unread_enabled' => true]);
+        $this->join('alice');
+        $this->join('bob');
+        $first = $this->send('alice')->assertCreated()->json('data.id');
+        $second = $this->send('alice')->assertCreated()->json('data.id');
+        $this->asUser('bob')->getJson('/api/v2/chat/unread')->assertOk();
+
+        $this->asUser('bob')->postJson('/api/v2/chat/rooms/global/read', ['message_id' => $second])
+            ->assertOk()->assertJsonPath('data.badge.unread_count', 0)
+            ->assertJsonPath('data.badge.event_cursor', '2');
+        $state = $this->store->get('unread_state/bob/global');
+        $this->assertSame((int) $second, $state['read_cursor']);
+        $this->assertSame(0, $state['unread_count']);
+        $this->assertSame(2, $state['event_cursor']);
+        $revision = $state['revision'];
+        $readAt = $state['read_at'];
+
+        $this->asUser('bob')->postJson('/api/v2/chat/rooms/global/read', ['message_id' => $first])->assertOk();
+        $state = $this->store->get('unread_state/bob/global');
+        $this->assertSame((int) $second, $state['read_cursor'], 'An older device acknowledgement cannot lower the read cursor.');
+        $this->assertSame($readAt, $state['read_at']);
+        $this->assertGreaterThan($revision, $state['revision']);
+    }
+
+    public function test_realtime_unread_feature_gate_preserves_legacy_contract(): void
+    {
+        config(['services.chat.realtime_unread_enabled' => true]);
+        $this->join('alice');
+        $this->withHeaders(['Authorization' => 'Bearer token-alice', 'Device-Token' => 'device-alice', 'X-Chat-Protocol' => 'legacy'])
+            ->getJson('/api/v2/chat/unread')->assertOk()
+            ->assertJsonPath('data.firebase_realtime', false)
+            ->assertJsonPath('data.unread_protocol', 0)
+            ->assertJsonMissingPath('data.user_rooms_path')
+            ->assertJsonMissingPath('data.rooms.0.metadata_path');
+        $this->assertNull($this->store->get('unread_state/alice/global'));
     }
 
     public function test_unread_index_backfill_resumes_after_the_last_committed_batch(): void
@@ -225,7 +469,10 @@ class ChatApiTest extends TestCase
     {
         $this->join('alice');
         $request = (string) Str::uuid();
+        $this->store->gets = [];
         $id = $this->send('alice', extra: ['request_id' => $request])->assertCreated()->json('data.id');
+        $this->assertSame(1, count(array_filter($this->store->gets, fn ($path) => $path === 'rooms/global/state')));
+        $this->assertSame(1, count(array_filter($this->store->gets, fn ($path) => $path === 'rooms/global/members/alice')));
         $this->send('alice', extra: ['request_id' => $request])->assertCreated()->assertJsonPath('data.id', $id);
         $this->assertCount(1, $this->store->get('rooms/global/messages'));
         $this->assertEmpty($this->store->get('push_outbox'));
@@ -559,7 +806,7 @@ class ChatApiTest extends TestCase
         $this->assertTrue($this->store->get('rooms/watch/state/active'));
     }
 
-    public function test_unread_history_opens_at_first_unread_and_loads_only_one_page_without_marking_read(): void
+    public function test_upgraded_history_opens_at_latest_page_while_legacy_keeps_unread_anchor(): void
     {
         $this->join('alice');
         $updates = [];
@@ -574,9 +821,13 @@ class ChatApiTest extends TestCase
         $this->store->update($updates);
         $this->join('bob');
         $this->assertNull($this->store->get('user_messages/bob/global'));
-        $first = $this->asUser('bob')->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()
+        $this->asUser('bob')->withHeader('X-Chat-Protocol', 'legacy')->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()
             ->assertJsonCount(30, 'data.messages')->assertJsonPath('data.messages.0.id', '100')
             ->assertJsonPath('data.messages.29.id', '129')->assertJsonPath('data.initial_after', '99')
+            ->assertJsonPath('data.has_more', true);
+        $first = $this->asUser('bob')->withHeader('X-Chat-Protocol', 'rtdb-2')->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()
+            ->assertJsonCount(30, 'data.messages')->assertJsonPath('data.messages.0.id', '145')
+            ->assertJsonPath('data.messages.29.id', '174')->assertJsonPath('data.initial_after', null)
             ->assertJsonPath('data.has_more', true);
         $this->assertNull($this->store->get('reads/bob/global'), 'Loading/caching must never acknowledge a message.');
         $this->getJson('/api/v2/chat/rooms/global/messages?after=129')->assertOk()->assertJsonCount(30, 'data.messages')
@@ -587,9 +838,10 @@ class ChatApiTest extends TestCase
         $this->getJson('/api/v2/chat/rooms/global/messages?after=129&limit=0')->assertUnprocessable();
         $this->getJson('/api/v2/chat/rooms/global/messages?after=159')->assertOk()->assertJsonCount(15, 'data.messages')->assertJsonPath('data.has_more', false);
         $this->postJson('/api/v2/chat/rooms/global/read', ['message_id' => '109'])->assertOk()->assertJsonPath('data.badge.unread_count', 65);
-        $this->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()->assertJsonPath('data.messages.0.id', '110')->assertJsonPath('data.messages.29.id', '139');
+        $this->withHeader('X-Chat-Protocol', 'rtdb-2')->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()
+            ->assertJsonPath('data.messages.0.id', '145')->assertJsonPath('data.messages.29.id', '174');
         $this->postJson('/api/v2/chat/rooms/global/read', ['message_id' => '174'])->assertOk();
-        $this->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()->assertJsonPath('data.first_unread_id', null)
-            ->assertJsonPath('data.initial_after', null)->assertJsonPath('data.messages.0.id', '145');
+        $this->withHeader('X-Chat-Protocol', 'rtdb-2')->getJson('/api/v2/chat/rooms/global/messages?initial=1')->assertOk()
+            ->assertJsonPath('data.first_unread_id', null)->assertJsonPath('data.initial_after', null)->assertJsonPath('data.messages.0.id', '145');
     }
 }

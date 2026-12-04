@@ -1,0 +1,208 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { parse, compileScript } from '@vue/compiler-sfc';
+
+const temp = await mkdtemp(join(tmpdir(), 'zostream-owner-payments-'));
+after(() => rm(temp, { recursive: true, force: true }));
+const outfile = join(temp, 'component.mjs');
+await build({
+    stdin: { contents: `export { createRenderer, nextTick, h } from 'vue'; export { default as OwnerPayments } from './resources/js/admin/components/PpvOwnerPayments.vue';`, resolveDir: resolve('.'), loader: 'js' },
+    outfile, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
+    plugins: [{ name: 'owner-payments-test', setup(builder) {
+        builder.onLoad({ filter: /[/\\]admin[/\\]lib[/\\]api\.js$/ }, () => ({ contents: `export const api = (path, options = {}) => globalThis.__ownerApi(path, options); export const apiBlob = path => globalThis.__ownerPdf(path);` }));
+        builder.onLoad({ filter: /\.vue$/ }, async ({ path }) => {
+            const { descriptor } = parse(await readFile(path, 'utf8'), { filename: path });
+            return { contents: compileScript(descriptor, { id: path, inlineTemplate: true }).content, loader: 'js', resolveDir: resolve(path, '..') };
+        });
+    } }],
+});
+const { createRenderer, nextTick, OwnerPayments } = await import(pathToFileURL(outfile));
+globalThis.Document = class {};
+globalThis.ShadowRoot = class {};
+globalThis.document = Object.assign(new Document(), { activeElement: null });
+const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, tagName: tag.toUpperCase(), open: false,
+    getRootNode() { return globalThis.document; },
+    addEventListener() {}, removeEventListener() {}, showModal() { this.open = true; }, close() { this.open = false; },
+    get options() { return this.children.filter(c => c.tag === 'option'); },
+});
+const renderer = createRenderer({
+    createElement: tag => node(tag), createText: text => node('#text', text), createComment: text => node('#comment', text),
+    setText: (el, text) => { el.text = text; }, setElementText: (el, text) => { el.text = text; el.children = []; },
+    patchProp: (el, key, previous, value) => { el.props[key] = value; el[key] = value; },
+    parentNode: el => el.parent, nextSibling: el => el.parent?.children[el.parent.children.indexOf(el) + 1] || null,
+    insert(el, parent, anchor = null) { if (el.parent) el.parent.children.splice(el.parent.children.indexOf(el), 1); el.parent = parent; const i = parent.children.indexOf(anchor); parent.children.splice(i < 0 ? parent.children.length : i, 0, el); },
+    remove(el) { if (el.parent) el.parent.children.splice(el.parent.children.indexOf(el), 1); },
+});
+function find(root, predicate) { if (predicate(root)) return root; for (const child of root.children) { const found = find(child, predicate); if (found) return found; } }
+const text = el => el.tag === '#comment' ? '' : el.text + el.children.map(text).join(' ');
+const button = (root, label) => find(root, el => el.tag === 'button' && text(el).trim() === label);
+const input = (root, label) => {
+    const el = find(root, el => el.tag === 'label' && text(el).trim().startsWith(label));
+    assert.ok(el, `Missing ${label}`);
+    return find(el, el => ['input','select','textarea'].includes(el.tag));
+};
+async function settle() { for (let i = 0; i < 4; i++) { await nextTick(); await new Promise(setImmediate); } }
+async function mount() { const root = node('root'); const app = renderer.createApp(OwnerPayments, { type: 'movie', contentId: 'movie-one' }); app.mount(root); await settle(); return { root, app }; }
+const total = { currency: 'INR', earned_cents: 14000, paid_cents: 5000, balance_cents: 9000, status: 'Partially paid' };
+const report = { totals: [total], all_time: [{ ...total, balance_cents: 15000 }], periods: [{ start: '2026-11-01', end: '2026-11-30', totals: [total] }], payments: [], invoices: [], undated_count: 0, share_configured: true };
+
+test('weekly requests use Monday through Sunday and monthly requests use calendar month boundaries', async () => {
+    const paths = [];
+    globalThis.__ownerApi = async path => { paths.push(path); return { data: report }; };
+    const { root, app } = await mount();
+    try {
+        input(root, 'Period containing').props['onUpdate:modelValue']('2026-11-04'); await settle();
+        let query = new URL('https://example.test' + paths.at(-1)).searchParams;
+        assert.equal(query.get('start'), '2026-11-01'); assert.equal(query.get('end'), '2026-11-30');
+        button(root, 'Weekly').props.onClick(); await settle();
+        query = new URL('https://example.test' + paths.at(-1)).searchParams;
+        assert.equal(query.get('start'), '2026-11-02'); assert.equal(query.get('end'), '2026-11-08');
+        assert.match(text(root), /La pek tur/); assert.match(text(root), /Partially paid/);
+        find(root, el => el.props['aria-label'] === 'Previous period').props.onClick(); await settle();
+        query = new URL('https://example.test' + paths.at(-1)).searchParams;
+        assert.equal(query.get('start'), '2026-10-26'); assert.equal(query.get('end'), '2026-11-01');
+    } finally { app.unmount(); }
+});
+
+test('payment retry preserves its idempotency key and draft; duplicate submits are blocked while saving', async () => {
+    const writes = []; let resolveWrite;
+    globalThis.__ownerApi = async (path, options) => {
+        if (options.method === 'POST') {
+            writes.push(structuredClone(options.body));
+            if (writes.length === 1) throw new Error('Connection interrupted. Retry to confirm this payment.');
+            return new Promise(resolve => { resolveWrite = resolve; });
+        }
+        return { data: report };
+    };
+    const { root, app } = await mount();
+    try {
+        input(root, 'Period containing').props['onUpdate:modelValue']('2026-11-04'); await settle();
+        await button(root, 'Partial payment').props.onClick(); await settle();
+        const dialog = find(root, el => el.tag === 'dialog'); assert.equal(dialog.open, true);
+        input(dialog, 'Content owner / payee').props['onUpdate:modelValue']('Studio One');
+        input(dialog, 'Amount paid').props['onUpdate:modelValue']('50.00');
+        const form = find(dialog, el => el.tag === 'form');
+        form.props.onSubmit({ preventDefault() {} }); await settle();
+        assert.equal(dialog.open, true); assert.match(text(dialog), /Connection interrupted/);
+        assert.equal(input(dialog, 'Content owner / payee').value, 'Studio One');
+        form.props.onSubmit({ preventDefault() {} }); await settle();
+        form.props.onSubmit({ preventDefault() {} }); await settle();
+        assert.equal(writes.length, 2); assert.equal(writes[0].request_id, writes[1].request_id);
+        assert.equal(writes[1].start, '2026-11-01'); assert.equal(writes[1].end, '2026-11-30');
+        resolveWrite({ data: { id: 'payment-one' } }); await settle();
+        assert.equal(dialog.open, false); assert.match(text(root), /Payment recorded/);
+    } finally { app.unmount(); }
+});
+
+test('stale reports cannot overwrite the currently selected period and an empty period disables payment', async () => {
+    let pending; let calls = 0;
+    globalThis.__ownerApi = async () => {
+        calls++;
+        if (calls === 2) return new Promise(resolve => { pending = resolve; });
+        return { data: calls === 1 ? report : { ...report, totals: [] } };
+    };
+    const { root, app } = await mount();
+    try {
+        input(root, 'Period containing').props['onUpdate:modelValue']('2026-10-04'); await settle();
+        input(root, 'Period containing').props['onUpdate:modelValue']('2026-09-04'); await settle();
+        pending({ data: report }); await settle();
+        assert.match(text(root), /No owner earnings for this period/);
+        assert.equal(button(root, 'Partial payment').props.disabled, true);
+    } finally { app.unmount(); }
+});
+
+const scheduled = () => {
+    const unpaid = { currency: 'INR', earned_cents: 7000, paid_cents: 0, balance_cents: 7000, status: 'Unpaid' };
+    return { ...structuredClone(report), schedule: { cadence: 'monthly', owner_name: 'Content Owner', starts_on: '2026-10-01', next_start: '2027-01-01' },
+        settlements: [
+            { id: '00000000-0000-4000-8000-000000000001', starts_on: '2026-10-01', ends_on: '2026-10-31', cadence: 'monthly', owner_name: 'Content Owner', closed_at: '2026-11-01', invoice_id: 'invoice-one', invoice_number: 'PPV-ONE', invoice_totals: [structuredClone(unpaid)], totals: [structuredClone(unpaid)], status: 'Unpaid' },
+            { id: '00000000-0000-4000-8000-000000000002', starts_on: '2026-11-01', ends_on: '2026-11-30', cadence: 'monthly', owner_name: 'Content Owner', closed_at: '2026-12-01', invoice_id: 'invoice-two', invoice_number: 'PPV-TWO', invoice_totals: [structuredClone(unpaid)], totals: [structuredClone(unpaid)], status: 'Unpaid' },
+            { id: '00000000-0000-4000-8000-000000000003', starts_on: '2026-12-01', ends_on: '2026-12-31', cadence: 'monthly', owner_name: 'Content Owner', closed_at: null, invoice_id: null, invoice_totals: [], totals: [structuredClone(unpaid)], status: 'Unpaid' },
+        ], closed_outstanding: [{ ...unpaid, earned_cents: 14000, balance_cents: 14000, owner_name: 'Content Owner' }],
+        first_earned_on: '2026-10-03',
+    };
+};
+
+test('saving the schedule persists the owner, cadence and first period instead of only changing a view filter', async () => {
+    let configured = false; const writes = [];
+    globalThis.__ownerApi = async (path, options) => {
+        if (options.method === 'PUT') { writes.push(options.body); configured = true; return { data: { cadence: 'weekly', owner_name: 'Studio One', starts_on: '2026-11-02' } }; }
+        return { data: configured ? { ...scheduled(), schedule: { cadence: 'weekly', owner_name: 'Studio One', starts_on: '2026-11-02' } } : structuredClone(report) };
+    };
+    const { root, app } = await mount();
+    try {
+        input(root, 'Content owner / payee').props['onUpdate:modelValue']('Studio One');
+        input(root, 'Payment schedule').props['onUpdate:modelValue']('weekly');
+        input(root, 'First period containing').props['onUpdate:modelValue']('2026-11-03');
+        find(root, el => el.tag === 'form' && text(el).includes('Start automatic records')).props.onSubmit({ preventDefault() {} }); await settle();
+        assert.deepEqual(writes, [{ cadence: 'weekly', owner_name: 'Studio One', starts_on: '2026-11-03' }]);
+        assert.match(text(root), /Weekly schedule · Studio One/);
+        assert.equal(input(root, 'First period containing').props.disabled, true);
+        assert.match(text(root), /Schedule saved/);
+    } finally { app.unmount(); }
+});
+
+test('marking one period paid refreshes its status and the total while leaving the other period unpaid', async () => {
+    const state = scheduled(); const writes = [];
+    globalThis.__ownerApi = async (path, options) => {
+        if (options.method === 'POST') {
+            writes.push({ path, body: structuredClone(options.body) });
+            state.settlements[0].status = 'Paid';
+            Object.assign(state.settlements[0].totals[0], { status: 'Paid', paid_cents: 7000, balance_cents: 0 });
+            state.closed_outstanding[0].balance_cents = 7000;
+            return { data: { id: 'paid-one' } };
+        }
+        return { data: structuredClone(state) };
+    };
+    const { root, app } = await mount();
+    try {
+        input(root, 'Payment date').props['onUpdate:modelValue']('2026-12-03'); await settle();
+        await button(root, 'Mark as paid').props.onClick(); await settle();
+        assert.equal(writes.length, 1); assert.match(writes[0].path, /owner-settlements\/pay$/);
+        assert.equal(writes[0].body.mode, 'period'); assert.equal(writes[0].body.period_id, state.settlements[0].id);
+        assert.equal(writes[0].body.expected_balance_cents, 7000); assert.equal(writes[0].body.paid_on, '2026-12-03');
+        assert.equal(writes[0].body.amount, undefined);
+        assert.match(text(root), /Period marked paid/);
+        const records = [];
+        function walk(el) { if (el.tag === 'article' && el.props.class === 'settlement-record') records.push(el); el.children.forEach(walk); } walk(root);
+        assert.match(text(records[0]), /Paid/); assert.doesNotMatch(text(records[0]), /Mark as paid/);
+        assert.match(text(records[1]), /Unpaid/); assert.match(text(records[1]), /Mark as paid/);
+        assert.match(text(records[2]), /In progress/); assert.doesNotMatch(text(records[2]), /Mark as paid/);
+        assert.equal(find(root, el => el.tag === 'dialog').open, false);
+    } finally { app.unmount(); }
+});
+
+test('pay all retries with the same request key and clears completed unpaid periods without paying the current period', async () => {
+    const state = scheduled(); const writes = []; let resolvePayment;
+    globalThis.__ownerApi = async (path, options) => {
+        if (options.method === 'POST') {
+            writes.push(structuredClone(options.body));
+            if (writes.length === 1) throw new Error('Connection interrupted. Retry to confirm.');
+            return new Promise(resolve => { resolvePayment = () => {
+                for (const row of state.settlements.filter(p => p.closed_at)) { row.status = 'Paid'; Object.assign(row.totals[0], { status: 'Paid', paid_cents: 7000, balance_cents: 0 }); }
+                state.closed_outstanding[0].balance_cents = 0;
+                resolve({ data: { id: 'paid-all' } });
+            }; });
+        }
+        return { data: structuredClone(state) };
+    };
+    const { root, app } = await mount();
+    try {
+        await button(root, 'Pay all outstanding').props.onClick(); await settle();
+        assert.match(text(root), /Connection interrupted/);
+        const pending = button(root, 'Pay all outstanding').props.onClick(); await settle();
+        await button(root, 'Pay all outstanding').props.onClick(); await settle();
+        assert.equal(writes.length, 2); assert.equal(writes[0].request_id, writes[1].request_id);
+        assert.equal(writes[1].mode, 'all'); assert.equal(writes[1].owner_name, 'Content Owner');
+        assert.equal(writes[1].expected_balance_cents, 14000);
+        resolvePayment(); await pending; await settle();
+        assert.equal(button(root, 'Pay all outstanding'), undefined);
+        assert.equal(button(root, 'Mark as paid'), undefined);
+        assert.match(text(root), /In progress/); assert.match(text(root), /All outstanding periods/);
+    } finally { app.unmount(); }
+});

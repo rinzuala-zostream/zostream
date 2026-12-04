@@ -23,18 +23,141 @@ private final class ChatURLProtocol: URLProtocol {
 @MainActor
 private final class FirebaseFixture: ChatFirebaseSource {
     var observers: [String: @MainActor @Sendable ([String: Any]) -> Void] = [:]
+    var childObservers: [String: @MainActor @Sendable (String, [String: Any]) -> Void] = [:]
+    var initialValues: [String: Any] = [:]
     func authenticate(owner: String, loadToken: @escaping @MainActor @Sendable () async throws -> ChatFirebaseToken) async throws -> String { "uid" }
     func invalidate(owner: String, uid: String) {}
     func observe(path: String, limit: UInt?, afterCursor: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                  onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
         if path.contains("/messages") { XCTAssertNil(afterCursor) }
         observers[path] = onValue
-        onValue(path == ".info/connected" ? ["value": true] : [:])
+        if path == ".info/connected" { onValue(["value": true]) }
+        else if limit == nil { onValue(["value": initialValues[path] ?? [:]]) }
+        else { onValue(initialValues[path] as? [String: Any] ?? [:]) }
         return { [weak self] in self?.observers.removeValue(forKey: path) }
+    }
+    func observeChildren(path: String, limit: UInt, afterCursor: UInt64,
+                         onChild: @escaping @MainActor @Sendable (String, [String: Any]) -> Void,
+                         onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
+        childObservers[path] = onChild
+        let rows = initialValues[path] as? [String: [String: Any]] ?? [:]
+        rows.sorted { (($0.value["cursor"] as? NSNumber)?.uint64Value ?? 0) < (($1.value["cursor"] as? NSNumber)?.uint64Value ?? 0) }
+            .filter { (($0.value["cursor"] as? NSNumber)?.uint64Value ?? 0) > afterCursor }
+            .suffix(Int(limit)).forEach { onChild($0.key, $0.value) }
+        return { [weak self] in self?.childObservers.removeValue(forKey: path) }
     }
 }
 
 final class ChatClientTests: XCTestCase {
+    @MainActor
+    func testUnreadStreamClosesAndRequestsLegacyRecoveryWhenFlagIsDisabled() async throws {
+        let fixture = FirebaseFixture()
+        var recoveries = 0
+        let stream = ChatFirebaseUnreadStream(source: fixture, owner: "alice", accountPath: "chat_v1/user_rooms/alice",
+            rooms: [], accountRoomIDs: [], active: { true },
+            token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: { ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 30, realtime_unread_enabled: false) },
+            event: { _, _ in }, readState: { _, _ in }, recoverSummary: { recoveries += 1 }, connection: { _ in })
+        stream.start()
+        for _ in 0..<20 where recoveries == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(recoveries, 1)
+        XCTAssertEqual(stream.leaseRefreshRequestCount, 1)
+        XCTAssertTrue(fixture.observers.isEmpty)
+        stream.close()
+    }
+
+    @MainActor
+    func testUnreadAndRoomConsumersShareOneLeaseRenewalSchedule() async throws {
+        let fixture = FirebaseFixture()
+        fixture.initialValues["chat_v1/user_rooms/alice"] = ["r": true]
+        var leaseScopes: [String] = []
+        let unread = ChatFirebaseUnreadStream(source: fixture, owner: "lease-coordinator-test", accountPath: "chat_v1/user_rooms/alice",
+            rooms: [], accountRoomIDs: ["r"], active: { true },
+            token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: {
+                leaseScopes.append("account")
+                return ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 1)
+            }, event: { _, _ in }, readState: { _, _ in }, recoverSummary: {}, connection: { _ in })
+        unread.start()
+        for _ in 0..<20 where fixture.observers["chat_v1/user_rooms/alice"] == nil { try await Task.sleep(for: .milliseconds(5)) }
+
+        let room = ChatFirebaseStream(source: fixture, owner: "lease-coordinator-test", roomID: "r", cursor: 0,
+            active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: { roomID in
+                leaseScopes.append(roomID ?? "account")
+                return ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 1)
+            }, sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 0, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { _, _ in })
+        room.start()
+        for _ in 0..<100 where fixture.observers["chat_v1/rooms/r/messages"] == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(1150))
+
+        XCTAssertEqual(leaseScopes.count, 3, "account and transcript must share the single 1-second renewal cadence")
+        XCTAssertEqual(leaseScopes.first, "account")
+        XCTAssertEqual(leaseScopes.last, "r")
+        room.close(); unread.close()
+    }
+
+    @MainActor
+    func testSharedRoomListenerDetachesOnLeaseRollback() async throws {
+        let fixture = FirebaseFixture()
+        var leases = 0
+        let stream = ChatFirebaseStream(source: fixture, owner: "owner", roomID: "17", cursor: 0,
+            active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: { _ in
+                leases += 1
+                return ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 1,
+                    shared_room_events_enabled: leases == 1)
+            }, sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 0, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { _, _ in }, sharedRoomEvents: true)
+        stream.start()
+        for _ in 0..<100 where fixture.childObservers["chat_v1/rooms/17/change_events"] == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNotNil(fixture.childObservers["chat_v1/rooms/17/change_events"])
+        try await Task.sleep(for: .milliseconds(1150))
+        XCTAssertNil(fixture.childObservers["chat_v1/rooms/17/change_events"])
+        XCTAssertEqual(stream.leaseRefreshRequestCount, 2)
+        stream.close()
+    }
+
+    @MainActor
+    func testUnreadMetadataStreamDeduplicatesAndRecoversMissingRoomSequence() async throws {
+        let fixture = FirebaseFixture()
+        fixture.initialValues["chat_v1/user_rooms/alice"] = ["r": true]
+        var events: [[String: Any]] = []
+        var reads: [[String: Any]] = []
+        var recoveries = 0
+        let stream = ChatFirebaseUnreadStream(source: fixture, owner: "alice", accountPath: "chat_v1/user_rooms/alice",
+            rooms: [ChatFirebaseUnreadRoomPath(id: "r", events: "chat_v1/rooms/r/unread_events",
+                readState: "chat_v1/unread_state/alice/r", cursor: 2)], accountRoomIDs: ["r"],
+            active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: { ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 30) },
+            event: { _, value in events.append(value) }, readState: { _, value in reads.append(value) },
+            recoverSummary: { recoveries += 1 }, connection: { _ in })
+        stream.start()
+        for _ in 0..<20 where fixture.childObservers["chat_v1/rooms/r/unread_events"] == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let path = "chat_v1/rooms/r/unread_events"
+        XCTAssertNotNil(fixture.childObservers[path])
+        XCTAssertEqual(stream.leaseRefreshRequestCount, 1)
+        fixture.childObservers[path]?("e3", ["cursor": 3, "kind": "created", "message_id": "51", "sender_id": "bob"])
+        fixture.childObservers[path]?("e3", ["cursor": 3, "kind": "created", "message_id": "51", "sender_id": "bob"])
+        XCTAssertEqual(events.count, 1)
+        XCTAssertNil(events.first?["body"])
+        fixture.childObservers[path]?("e4", ["cursor": 4, "kind": "created", "message_id": "52", "sender_id": "bob"])
+        fixture.childObservers[path]?("e6", ["cursor": 6, "kind": "created", "message_id": "54", "sender_id": "bob"])
+        XCTAssertEqual(recoveries, 1)
+        let readPath = "chat_v1/unread_state/alice/r"
+        fixture.observers[readPath]?(["value": ["revision": 2, "event_cursor": 4, "read_cursor": "51"]])
+        fixture.observers[readPath]?(["value": ["revision": 1, "event_cursor": 3, "read_cursor": "50"]])
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(reads.first?["read_revision"] as? String, "2")
+        stream.close()
+        XCTAssertTrue(fixture.observers.isEmpty)
+    }
+
     @MainActor
     func testOnlyExplicitTranscriptVisibilitySuppressesPushAndHidingClearsIt() async throws {
         let config = URLSessionConfiguration.ephemeral
@@ -175,7 +298,7 @@ final class ChatClientTests: XCTestCase {
         let stream = ChatFirebaseStream(source: fixture, owner: "owner", roomID: "17", cursor: 4,
             active: { true }, token: { throw CancellationError() },
             lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60) },
-            sync: { _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 4, has_more: false, events: []) },
+            sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 4, has_more: false, events: []) },
             connection: { _ in }, changed: { _, _ in }, message: { item, _ in
                 XCTAssertEqual(item.id, "501")
                 delivered.fulfill()
@@ -196,28 +319,40 @@ final class ChatClientTests: XCTestCase {
         let fixture = FirebaseFixture()
         let catchUp = expectation(description: "SQL catch-up")
         let delivered = expectation(description: "RTDB message")
+        let reaction = expectation(description: "Shared reaction event")
         var syncs = 0
         let stream = ChatFirebaseStream(source: fixture, owner: "owner", roomID: "17", cursor: 4,
             active: { true }, token: { throw CancellationError() },
             lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60) },
-            sync: { _, cursor in
-                XCTAssertEqual(cursor, 4)
+            sync: { _, cursor, knownIDs in
+                XCTAssertGreaterThanOrEqual(cursor, 4)
                 syncs += 1
-                catchUp.fulfill()
+                if syncs == 1 { catchUp.fulfill() }
+                XCTAssertTrue(knownIDs.isEmpty)
+                let events = syncs > 1 ? [ChatFirebaseSync.Event(kind: "reactions", cursor: 6, sequence: 6, message_id: "501", message: nil)] : []
+                if !events.isEmpty { return ChatFirebaseSync(cursor_expired: false, next_cursor: 6, has_more: false, events: events) }
                 return ChatFirebaseSync(cursor_expired: false, next_cursor: 4, has_more: false, events: [])
-            }, connection: { _ in }, changed: { _, _ in }, message: { item, overlay in
+            }, connection: { _ in }, changed: { kind, id in
+                if kind == "reactions" && id == "501" { reaction.fulfill() }
+            }, message: { item, overlay in
                 XCTAssertEqual(item.user_id, "bob")
                 XCTAssertFalse(overlay)
                 delivered.fulfill()
-            })
+            }, sharedRoomEvents: true, initialChangeSequence: 4)
         stream.start()
         await fulfillment(of: [catchUp], timeout: 3)
+        XCTAssertNotNil(fixture.childObservers["chat_v1/rooms/17/change_events"])
         fixture.observers["chat_v1/rooms/17/messages"]?(["00000000000000000501": [
             "id": "501", "room_id": "17", "sender_id": "bob", "sender_name": "#Bob", "client_op_id": "request",
             "body": "Live", "spoiler": false, "deleted": false, "created_at_iso": "2026-11-27T00:00:00Z", "cursor": 5
         ]])
         await fulfillment(of: [delivered], timeout: 3)
-        XCTAssertGreaterThanOrEqual(syncs, 1)
+        fixture.childObservers["chat_v1/rooms/17/change_events"]?("00000000000000000005", ["cursor": 5, "sequence": 5, "kind": "created", "message_id": "501"])
+        try? await Task.sleep(for: .milliseconds(1200))
+        XCTAssertEqual(syncs, 1, "Direct Firebase message delivery should suppress an unnecessary sync request")
+        fixture.childObservers["chat_v1/rooms/17/change_events"]?("00000000000000000006", ["cursor": 6, "sequence": 6, "kind": "reactions", "message_id": "501"])
+        await fulfillment(of: [reaction], timeout: 3)
+        XCTAssertEqual(syncs, 2, "Reactions still use authorized sync")
         stream.close()
         XCTAssertTrue(fixture.observers.isEmpty)
     }
@@ -383,5 +518,70 @@ final class ChatClientTests: XCTestCase {
         XCTAssertTrue(ProductEvent.supportedNames.contains("chat_closed"))
         XCTAssertFalse(ProductEvent.supportedNames.contains("chat_message_sent"))
         XCTAssertFalse(ProductEvent.supportedNames.contains("chat_message_reported"))
+    }
+}
+
+extension ChatClientTests {
+    @MainActor func testDurableCommitGatesSharedCreateAndAvoidsAnotherSync() async throws {
+        let fixture = FirebaseFixture(); var syncs = 0
+        var waiting: [(ChatDurableSyncBatch, CheckedContinuation<Void, Error>)] = []
+        let stream = ChatFirebaseStream(source: fixture, owner: "durable-sync", roomID: "r", cursor: 10,
+            active: { true }, token: { throw CancellationError() },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60, shared_room_events_enabled: true) },
+            sync: { _, _, _ in syncs += 1; return ChatFirebaseSync(cursor_expired: false, next_cursor: 10, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { _, _ in }, sharedRoomEvents: true,
+            persist: { batch in try await withCheckedThrowingContinuation { waiting.append((batch, $0)) } })
+        stream.start(); defer { stream.close() }
+        for _ in 0..<200 where waiting.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(waiting.count, 1); waiting.removeFirst().1.resume()
+        try await Task.sleep(for: .milliseconds(30))
+        fixture.observers["chat_v1/rooms/r/messages"]?(["11": ["id": "11", "room_id": "r", "cursor": 11, "revision": 2,
+            "sender_id": "bob", "sender_name": "Bob", "client_op_id": "op", "body": "Hello", "deleted": false,
+            "spoiler": false, "created_at_iso": "2026-12-04T00:00:00Z"]])
+        fixture.childObservers["chat_v1/rooms/r/change_events"]?("11", ["kind": "created", "message_id": "11", "cursor": 11, "sequence": 1])
+        try await Task.sleep(for: .milliseconds(1200))
+        XCTAssertEqual(syncs, 1); XCTAssertEqual(stream.cursor, 10); XCTAssertEqual(waiting.first?.0.source, "direct")
+        waiting.removeFirst().1.resume()
+        for _ in 0..<200 where waiting.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(waiting.first?.0.source, "shared"); XCTAssertEqual(stream.cursor, 10)
+        waiting.removeFirst().1.resume(); try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(stream.cursor, 11); XCTAssertEqual(syncs, 1)
+    }
+    @MainActor func testDurableFailureStopsAfterThreeAttemptsWithoutAdvancing() async throws {
+        let fixture = FirebaseFixture(); var syncs = 0; var attempts = 0; var failed = false
+        let stream = ChatFirebaseStream(source: fixture, owner: "durable-failure", roomID: "r", cursor: 10,
+            active: { true }, token: { throw CancellationError() },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60) },
+            sync: { _, _, _ in syncs += 1; return ChatFirebaseSync(cursor_expired: false, next_cursor: 500, has_more: false, events: []) },
+            connection: { _ in }, changed: { kind, _ in if kind == "persistence_failed" { failed = true } }, message: { _, _ in },
+            persist: { _ in attempts += 1; throw NSError(domain: "InjectedDiskFailure", code: 1) })
+        stream.start(); defer { stream.close() }
+        for _ in 0..<500 where !failed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(failed); XCTAssertEqual(attempts, 3); XCTAssertEqual(syncs, 1)
+        XCTAssertEqual(stream.cursor, 10); XCTAssertEqual(stream.receivedCursor, 500)
+    }
+}
+
+extension ChatClientTests {
+    @MainActor func testLateDurableAcknowledgementAfterRoomReplacementIsIgnored() async throws {
+        let fixture = FirebaseFixture()
+        var continuation: CheckedContinuation<Void, Error>?
+        var acceptedLease: ChatSyncLease?
+        var accountMatches = true
+        let stream = ChatFirebaseStream(source: fixture, owner: "late-ack", roomID: "r", cursor: 10,
+            active: { accountMatches }, token: { throw CancellationError() },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60) },
+            sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 9000, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { _, _ in },
+            persist: { batch in acceptedLease = batch.lease; try await withCheckedThrowingContinuation { continuation = $0 } })
+        stream.start()
+        for _ in 0..<200 where continuation == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(continuation)
+        accountMatches = false
+        stream.close()
+        XCTAssertFalse(acceptedLease?.isValid ?? true)
+        continuation?.resume()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(stream.cursor, 10)
     }
 }

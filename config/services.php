@@ -2,6 +2,22 @@
 
 return [
 
+    'chat' => [
+        // Keep RTDB unread listeners dark until emulator/security verification and
+        // staged client rollout are complete. Clients must also negotiate rtdb-2.
+        'realtime_unread_enabled' => (bool) env('CHAT_REALTIME_UNREAD_ENABLED', false),
+        // Dual publication is opt-in. Legacy fanout retirement is separately
+        // gated and must only be enabled after the deployment is upgraded.
+        'shared_room_events_enabled' => (bool) env('CHAT_SHARED_ROOM_EVENTS_ENABLED', false),
+        'shared_room_events_only' => (bool) env('CHAT_SHARED_ROOM_EVENTS_ONLY', false),
+        'shared_room_events_compatibility_verified' => (bool) env('CHAT_SHARED_ROOM_EVENTS_COMPATIBILITY_VERIFIED', false),
+        'shared_room_events_publication_safe' => (bool) env('CHAT_SHARED_ROOM_EVENTS_PUBLICATION_SAFE', false),
+        // Shortened only by disposable concurrency harnesses. Production
+        // defaults preserve the established room lock lease and wait window.
+        'room_lock_ttl_seconds' => (int) env('CHAT_ROOM_LOCK_TTL_SECONDS', 120),
+        'room_lock_wait_seconds' => (int) env('CHAT_ROOM_LOCK_WAIT_SECONDS', 10),
+    ],
+
     'apple_server' => [
         'issuer_id' => env('APPLE_SERVER_ISSUER_ID'),
         'key_id' => env('APPLE_SERVER_KEY_ID'),

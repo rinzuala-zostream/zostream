@@ -56,6 +56,8 @@ public struct ChatMessage: Codable, Identifiable, Sendable {
     public let reactions: [ChatReaction]?
     public let my_reactions: [String]?
     public let moment: ChatMoment?
+    public var cursor: UInt64? = nil
+    public var revision: UInt64? = nil
 }
 public struct ChatPage: Decodable, Sendable {
     public let messages: [ChatMessage]
@@ -86,6 +88,8 @@ public struct ChatRoom: Decodable, Sendable {
     public var first_unread_id: String? = nil
     public var last_message_id: String? = nil
     public var last_read_message_id: String? = nil
+    public var shared_room_events: Bool? = nil
+    public var change_event_cursor: UInt64? = nil
 }
 public struct ChatFailure: LocalizedError {
     public let message: String
@@ -130,6 +134,9 @@ public final class ZoChatClient {
     private var firebaseCursor: UInt64 = 0
     public var onBadgeEvent: (([String: Any]) -> Void)?
     public var onUnreadRoomChange: ((_ kind: String, _ roomID: String, _ messageID: String?) -> Void)?
+    /// Recovery replay hint only; never an RTDB query boundary or coverage proof.
+    public var localAppliedRecoveryCursor: UInt64?
+    public var durableSyncApplier: (@MainActor (ChatDurableSyncBatch) async throws -> Void)?
     public var onMessage: ((ChatMessage) -> Void)?
     private struct PendingSend {
         let roomID: String
@@ -154,6 +161,8 @@ public final class ZoChatClient {
     private static let initialLiveRecoveryDelay: Double = 0.5
     private var liveRecoveryDelay = ZoChatClient.initialLiveRecoveryDelay
     private var unreadChannels: Set<String>?
+    private var unreadFirebaseStream: ChatFirebaseUnreadStream?
+    public private(set) var usesFirebaseUnreadRealtime = false
     private var batchAuthorization = false
     private var unreadSubscribed: Set<String> = []
     private var unreadPhysical: [String: String] = [:]
@@ -410,7 +419,8 @@ public final class ZoChatClient {
         room = info
         if let roomVisible { reportVisibility(info.room_id, visible: roomVisible) }
         usesFirebaseRealtime = firebaseSource != nil && info.firebase_realtime == true
-        firebaseCursor = info.sync_cursor ?? 0
+        let candidate = info.sync_cursor ?? 0
+        firebaseCursor = durableSyncApplier != nil ? min(candidate, localAppliedRecoveryCursor ?? candidate) : candidate
         if usesFirebaseRealtime { startFirebase() }
         else if socket != nil, socketURL == info.websocket_url { subscribe() }
         else { connect() }
@@ -419,12 +429,60 @@ public final class ZoChatClient {
     }
 
     public func configureUnread(channels: [String], websocketURL: String, batchAuthorization: Bool = false,
-                                firebaseRealtime: Bool = false, eventCursor: UInt64 = 0) {
+                                firebaseRealtime: Bool = false, eventCursor: UInt64 = 0,
+                                unreadProtocol: Int = 0, userRoomsPath: String? = nil,
+                                accountRoomIDs: [String] = [],
+                                metadataRooms: [ChatFirebaseUnreadRoomPath] = []) {
         self.batchAuthorization = batchAuthorization
         guard !closed, let identity = credentials()?.ownerKey, owner == nil || owner == identity else { return }
         owner = identity
+        unreadFirebaseStream?.close(); unreadFirebaseStream = nil
+        usesFirebaseUnreadRealtime = false
         if usesFirebaseRealtime { stopFirebase() }
         usesFirebaseRealtime = false
+        if firebaseRealtime, unreadProtocol == 1, let firebaseSource,
+           let userRoomsPath, userRoomsPath.hasPrefix("chat_v1/user_rooms/") {
+            unreadChannels = []
+            room = ChatRoom(room_id: "", room_type: "unread", channel: "", websocket_url: websocketURL,
+                            user_id: "", is_admin: nil, is_host: nil, room_name: nil, content_type: nil, watch_session: nil)
+            usesFirebaseUnreadRealtime = true
+            unreadFirebaseStream = ChatFirebaseUnreadStream(source: firebaseSource, owner: identity,
+                accountPath: userRoomsPath, rooms: metadataRooms, accountRoomIDs: Set(accountRoomIDs),
+                active: { [weak self] in !((self?.closed) ?? true) && self?.credentials()?.ownerKey == identity },
+                token: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.request("firebase/token", body: [:], as: ChatFirebaseToken.self)
+                },
+                lease: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.request("firebase/lease", body: [:], as: ChatFirebaseLease.self)
+                },
+                event: { [weak self] roomID, event in
+                    guard let self, ["created", "deleted"].contains(event["kind"] as? String ?? "") else { return }
+                    var value = event
+                    value["room_id"] = roomID
+                    value["eligible"] = (event["kind"] as? String) == "created"
+                    value["retained"] = (event["kind"] as? String) == "deleted"
+                    self.onBadgeEvent?(value)
+                },
+                readState: { [weak self] roomID, state in
+                    guard let self else { return }
+                    var value = state
+                    value["room_id"] = roomID; value["kind"] = "read"
+                    value["snapshot_cursor"] = state["event_cursor"].map { String(describing: $0) }
+                    value["read_through"] = state["read_cursor"].map { String(describing: $0) }
+                    value["read_at"] = state["read_at"].map { String(describing: $0) }
+                    self.onBadgeEvent?(value)
+                },
+                recoverSummary: { [weak self] in self?.onBadgeEvent?(["kind": "sync"]) },
+                connection: { [weak self] connected in
+                    guard let self else { return }
+                    self.isConnected = connected; self.onConnection?(connected)
+                    if connected { self.onBadgeEvent?(["kind": "sync"]) }
+                })
+            unreadFirebaseStream?.start()
+            return
+        }
         let wanted = Set(channels)
         if wanted.isEmpty {
             unreadChannels = []
@@ -465,9 +523,10 @@ public final class ZoChatClient {
             guard let self else { throw CancellationError() }
             let body = roomID.map { ["active_room_id": $0] } ?? [:]
             return try await self.request("firebase/lease", body: body, as: ChatFirebaseLease.self)
-        }, sync: { [weak self] id, cursor in
+        }, sync: { [weak self] id, cursor, knownIDs in
             guard let self else { throw CancellationError() }
-            return try await self.request("rooms/\(id)/sync?cursor=\(cursor)", as: ChatFirebaseSync.self)
+            let known = knownIDs.isEmpty ? "" : "&known_message_ids=" + knownIDs.joined(separator: ",")
+            return try await self.request("rooms/\(id)/sync?cursor=\(cursor)\(known)", as: ChatFirebaseSync.self)
         }, connection: { [weak self] live in
             guard let self, self.isConnected != live else { return }
             self.isConnected = live
@@ -482,7 +541,8 @@ public final class ZoChatClient {
             else { self?.onChanged?(kind, id) }
         }, message: { [weak self] message, overlay in
             self?.receiveFirebaseMessage(message, overlay: overlay)
-        })
+        }, sharedRoomEvents: room?.shared_room_events == true,
+           initialChangeSequence: room?.change_event_cursor ?? 0, persist: durableSyncApplier)
         firebaseStream = stream
         stream.start()
     }

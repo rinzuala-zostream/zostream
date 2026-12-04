@@ -54,10 +54,6 @@ class ChatController extends Controller
 
                 return $this->chat->join($actor, $p['type'], $p['type'] === 'global' ? null : $p['content_id']);
             case 'send':
-                // Reject an unauthorized room send before parsing optional
-                // message fields; ChatService repeats this check under its
-                // mutation lock to close membership-change races.
-                $this->chat->room($room, $uid, true);
                 return $this->chat->send($actor, $room, $r->validate([
                     'room_id' => ['sometimes', 'string', 'regex:/^[A-Za-z0-9_-]{1,80}$/D'],
                     'body' => 'required|string|max:1000', 'request_id' => 'required|uuid', 'spoiler' => 'sometimes|boolean',
@@ -71,9 +67,20 @@ class ChatController extends Controller
             case 'history':
             case 'sync':
                 $p = $r->validate(['cursor' => 'nullable|integer|min:0|max:9007199254740991', 'before' => 'nullable|integer|min:0|max:9007199254740991', 'after' => 'nullable|integer|min:0|max:9007199254740991', 'limit' => 'nullable|integer|min:1|max:30']);
+                if ($action === 'sync') {
+                    $known = (string) $r->query('known_message_ids', '');
+                    $knownMessageIds = $known === '' ? [] : explode(',', $known);
+                    abort_if(count($knownMessageIds) > 100, 422, 'Too many known message ids.');
+                    foreach ($knownMessageIds as $knownId) {
+                        abort_unless(preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $knownId), 422, 'Invalid known message id.');
+                    }
 
-                return $action === 'sync' ? $this->chat->sync($room, $uid, (int) ($p['cursor'] ?? 0))
-                    : $this->chat->history($room, $uid, isset($p['before']) ? (int) $p['before'] : null, isset($p['after']) ? (int) $p['after'] : null, $r->boolean('initial'), (int) ($p['limit'] ?? 30));
+                    return $this->chat->sync($room, $uid, (int) ($p['cursor'] ?? 0),
+                        $r->header('X-Chat-Protocol') === 'rtdb-2', $knownMessageIds);
+                }
+
+                return $this->chat->history($room, $uid, isset($p['before']) ? (int) $p['before'] : null, isset($p['after']) ? (int) $p['after'] : null,
+                    $r->boolean('initial'), (int) ($p['limit'] ?? 30), $r->header('X-Chat-Protocol') === 'rtdb-2');
             case 'message':
                 $this->chat->room($room, $uid);
                 $m = $this->chat->message($room, $id);
@@ -86,7 +93,8 @@ class ChatController extends Controller
                 $p = $r->validate(['type' => 'sometimes|in:global,movie,episode',
                     'content_id' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{1,80}$/D']]);
 
-                return $this->chat->unread($uid, $p['type'] ?? 'global', $p['content_id'] ?? null);
+                return $this->chat->unread($uid, $p['type'] ?? 'global', $p['content_id'] ?? null,
+                    $r->header('X-Chat-Protocol') === 'rtdb-2');
             case 'read': return $this->chat->read($room, $uid, $r->validate(['message_id' => ['required', 'string', 'regex:/^[0-9]{1,19}$/D']])['message_id']);
             case 'react':
                 $p = $r->validate(['emoji' => 'required|in:😂,❤️,🔥,😢,👏,😮', 'active' => 'required|boolean']);
@@ -157,7 +165,10 @@ class ChatController extends Controller
             }
         }
         $this->chat->store->update(["access/$uid/$key" => ['expires_at' => min(now()->addSeconds(90)->valueOf(), $session->access_expires_at->valueOf())]]);
-        $result = ['room_projection_refreshed' => $granted, 'refresh_after_seconds' => 30];
+        $result = ['room_projection_refreshed' => $granted, 'refresh_after_seconds' => 30,
+            'realtime_unread_enabled' => (bool) config('services.chat.realtime_unread_enabled', false),
+            'shared_room_events_enabled' => (bool) config('services.chat.shared_room_events_enabled', false)
+                && (bool) config('services.chat.shared_room_events_publication_safe', false)];
         if ($token) {
             $result += ['firebase_uid' => $uid, 'display_name' => $actor['name'], 'is_admin' => $actor['is_admin'],
                 'custom_token' => $this->chat->store->customToken($uid, ['chat_session' => $key, 'chat_name' => $actor['name'], 'chat_admin' => $actor['is_admin']])];

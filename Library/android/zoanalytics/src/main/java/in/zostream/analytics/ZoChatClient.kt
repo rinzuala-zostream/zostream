@@ -27,6 +27,9 @@ class ZoChatClient(
     private val firebaseExecutor = Executors.newSingleThreadExecutor()
     var onBadgeEvent: ((JSONObject) -> Unit)? = null
     var onUnreadRoomChange: ((JSONObject) -> Unit)? = null
+    /** Recovery replay hint only; never an RTDB listener boundary or coverage proof. */
+    var localAppliedRecoveryCursor: Long? = null
+    var durableSyncApplier: ((ChatDurableSyncBatch, (Boolean) -> Unit) -> Unit)? = null
     var onMessage: ((JSONObject) -> Unit)? = null
     var onOverlayMessage: ((JSONObject) -> Unit)? = null
     private var controlToken: String? = null
@@ -54,6 +57,9 @@ class ZoChatClient(
     private val unreadSubscribed = mutableSetOf<String>()
     private val unreadPhysical = mutableMapOf<String, String>()
     private val unreadExpiry = mutableMapOf<String, Long>()
+    private var unreadFirebaseStream: ChatFirebaseUnreadStream? = null
+    var usesFirebaseUnreadRealtime = false
+        private set
     private var subscriptionExpiry = 0L
     private var subscriptionPending = false
     private class HttpFailure(val status: Int, message: String) : IllegalStateException(message)
@@ -318,7 +324,8 @@ class ZoChatClient(
             callback(data, error)
             if (data != null && revision == roomRevision && !closed) {
                 usesFirebaseRealtime = firebaseSource != null && data.optBoolean("firebase_realtime")
-                firebaseCursor = data.optLong("sync_cursor")
+                val candidate = data.optLong("sync_cursor")
+                firebaseCursor = if (durableSyncApplier != null) minOf(candidate, localAppliedRecoveryCursor ?: candidate) else candidate
                 if (usesFirebaseRealtime) startFirebase()
                 else if (socket != null && socketUrl == data.optString("websocket_url")) subscribe()
                 else connect()
@@ -335,8 +342,52 @@ class ZoChatClient(
         val identity = credentials()?.ownerKey ?: return
         if (owner != null && owner != identity) { close(); return }
         owner = identity
+        unreadFirebaseStream?.close(); unreadFirebaseStream = null
+        usesFirebaseUnreadRealtime = false
         if (usesFirebaseRealtime) stopFirebase()
         usesFirebaseRealtime = false
+        val roomRows = summary.optJSONArray("rooms")
+        val accountPath = summary.optString("user_rooms_path")
+        if (summary.optBoolean("firebase_realtime") && summary.optInt("unread_protocol") == 1 &&
+            firebaseSource != null && accountPath.startsWith("chat_v1/user_rooms/")) {
+            val paths = mutableListOf<ChatFirebaseUnreadStream.RoomPath>()
+            for (index in 0 until (roomRows?.length() ?: 0)) {
+                val row = roomRows!!.optJSONObject(index) ?: continue
+                val roomId = row.optString("room_id")
+                val events = row.optString("metadata_path")
+                val readState = row.optString("read_state_path")
+                if (roomId.isBlank() || !events.startsWith("chat_v1/rooms/") || !readState.startsWith("chat_v1/unread_state/")) continue
+                paths += ChatFirebaseUnreadStream.RoomPath(roomId, events, readState, row.optLong("event_cursor"))
+            }
+            val expectedRooms = summary.optJSONArray("account_room_ids")?.let { values ->
+                (0 until values.length()).map { values.getString(it) }.toSet()
+            } ?: emptySet()
+            unreadChannels = emptySet()
+            room = summary
+            usesFirebaseUnreadRealtime = true
+            val source = firebaseSource!!
+            unreadFirebaseStream = ChatFirebaseUnreadStream(source, identity, accountPath, paths, expectedRooms,
+                { !closed && credentials()?.ownerKey == identity },
+                { path, body, callback -> request(path, body, callback) },
+                { roomId, event ->
+                    val kind = event.optString("kind")
+                    if (kind == "created" || kind == "deleted") {
+                        event.put("room_id", roomId).put("eligible", kind == "created").put("retained", kind == "deleted")
+                        onBadgeEvent?.invoke(event)
+                    }
+                },
+                { roomId, state ->
+                    onBadgeEvent?.invoke(JSONObject(state.toString()).put("room_id", roomId).put("kind", "read")
+                        .put("snapshot_cursor", state.optString("event_cursor"))
+                        .put("read_through", state.optString("read_cursor")))
+                },
+                { onBadgeEvent?.invoke(JSONObject().put("kind", "sync")) },
+                { connected ->
+                    if (isConnected != connected) { isConnected = connected; onConnection(connected) }
+                    if (connected) onBadgeEvent?.invoke(JSONObject().put("kind", "sync"))
+                }).also { it.start() }
+            return
+        }
         val list = summary.optJSONArray("channels") ?: return
         val wanted = (0 until list.length()).map { list.getString(it) }.toSet()
         if (wanted.isEmpty()) {
@@ -385,6 +436,9 @@ class ZoChatClient(
                 onMessage?.invoke(message)
                 if (overlay && !message.optBoolean("deleted")) onOverlayMessage?.invoke(message)
             },
+            sharedRoomEvents = room?.optBoolean("shared_room_events") == true,
+            initialChangeSequence = room?.optLong("change_event_cursor") ?: 0,
+            persist = durableSyncApplier,
         ).also { it.start() }
     }
 
@@ -629,6 +683,7 @@ class ZoChatClient(
     override fun close() {
         if (closed) return
         finishVisibility()
+        unreadFirebaseStream?.close(); unreadFirebaseStream = null; usesFirebaseUnreadRealtime = false
         stopFirebase()
         isConnected = false
         closed = true; generation++; roomRevision++; main.removeCallbacksAndMessages(null)

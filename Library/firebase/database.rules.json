@@ -76,6 +76,20 @@
       }
     },
     "chat_v1": {
+      "user_rooms": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now",
+          ".write": false
+        }
+      },
+      "unread_state": {
+        "$uid": {
+          "$room": {
+            ".read": "auth != null && auth.uid === $uid && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
+            ".write": false
+          }
+        }
+      },
       "user_messages": {
         "$uid": {
           "$room": {
@@ -119,6 +133,16 @@
             ".indexOn": [
               "cursor"
             ]
+          },
+          "unread_events": {
+            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
+            ".write": false,
+            ".indexOn": ["cursor"]
+          },
+          "change_events": {
+            ".read": "auth != null && auth.token.chat_session != null && root.child('chat_v1/access').child(auth.uid).child(auth.token.chat_session).child('expires_at').val() > now && root.child('chat_v1/rooms').child($room).child('state/active').val() === true && root.child('chat_v1/rooms').child($room).child('members').child(auth.uid).child('active').val() === true && !root.child('chat_v1/rooms').child($room).child('blocked').child(auth.uid).exists() && (!root.child('chat_v1/rooms').child($room).child('state/expires_at').exists() || root.child('chat_v1/rooms').child($room).child('state/expires_at').val() > now || root.child('chat_v1/rooms').child($room).child('state/watch_active').val() === true)",
+            ".write": false,
+            ".indexOn": ["cursor"]
           }
         }
       }

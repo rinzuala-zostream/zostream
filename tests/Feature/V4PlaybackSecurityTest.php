@@ -16,6 +16,7 @@ use App\Models\New\Devices;
 use App\Models\New\Plan;
 use App\Models\New\Subscription;
 use App\Models\UserModel;
+use App\Services\Chat\FirebaseChatStore;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -481,18 +482,22 @@ class V4PlaybackSecurityTest extends TestCase
 
     public function test_logout_stops_playback_without_releasing_device_entitlement(): void
     {
-        $device = $this->device('user-a', 'device-a', 'active');
-        $stream = $this->stream($device, 'logout-stream-token');
-        DB::table('session_tokens')->insert([
+        $recordId = DB::table('session_tokens')->insertGetId([
             'user_id' => 'user-a',
             'access_token' => 'logout-access-token',
             'refresh_token' => 'logout-refresh-token',
             'access_expires_at' => now()->addHour(),
             'refresh_expires_at' => now()->addMonth(),
-            'device_id' => $device->device_token,
+            'device_id' => 'device-a',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $leaseKey = hash('sha256', $recordId.':device-a');
+        $chatStore = Mockery::mock(FirebaseChatStore::class);
+        $chatStore->shouldReceive('update')->once()->with(["access/user-a/$leaseKey" => null]);
+        $this->app->instance(FirebaseChatStore::class, $chatStore);
+        $device = $this->device('user-a', 'device-a', 'active');
+        $stream = $this->stream($device, 'logout-stream-token');
         $request = Request::create('/api/v4/auth/logout', 'POST', [
             'access_token' => 'logout-access-token',
             'user_id' => 'user-a',

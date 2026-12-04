@@ -80,3 +80,9 @@ Schedule::command('isp:bandwidth-billing')
     ->everyFiveMinutes()
     ->timezone('Asia/Kolkata')
     ->withoutOverlapping();
+
+// Create weekly/monthly owner periods and invoices; catches up after missed runs.
+Schedule::command('ppv:owner-settlements')
+    ->hourly()
+    ->timezone('Asia/Kolkata')
+    ->withoutOverlapping(30);

@@ -5,6 +5,7 @@ namespace App\Services\Chat;
 use Kreait\Firebase\Contract\Database;
 use Kreait\Firebase\Database\Transaction;
 use Kreait\Firebase\Factory;
+use RuntimeException;
 
 class FirebaseChatStore
 {
@@ -12,6 +13,24 @@ class FirebaseChatStore
 
     private function factory(): Factory
     {
+        $emulatorHost = trim((string) getenv('FIREBASE_DATABASE_EMULATOR_HOST'));
+        if ($emulatorHost !== '') {
+            $projectId = trim((string) getenv('GOOGLE_CLOUD_PROJECT'));
+            $databaseHost = parse_url((string) config('firebase.database_url'), PHP_URL_HOST);
+
+            // The emulator harness is deliberately pinned to a demo namespace.
+            // Fail closed if inherited .env/config values point anywhere else.
+            if ($emulatorHost !== '127.0.0.1:9000'
+                || $projectId !== 'demo-zostream'
+                || $databaseHost !== 'demo-zostream-default-rtdb.firebaseio.com') {
+                throw new RuntimeException('Unsafe Firebase Emulator configuration; refusing to initialize FirebaseChatStore.');
+            }
+
+            // firebase-php 8.6+ sends its emulator owner token directly and
+            // does not load service-account credentials or exchange OAuth.
+            return (new Factory)->withProjectId($projectId);
+        }
+
         return (new Factory)->withServiceAccount((string) config('firebase.credentials'));
     }
 

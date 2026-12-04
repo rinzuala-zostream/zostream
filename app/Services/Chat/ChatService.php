@@ -32,17 +32,10 @@ class ChatService
     public function locked(string $room, callable $work): mixed
     {
         // Use a shared database/Redis cache store on every API/queue host.
-        return Cache::lock('chat:room:'.hash('sha256', $room), 120)->block(10, $work);
-    }
+        $ttl = max(1, (int) config('services.chat.room_lock_ttl_seconds', 120));
+        $wait = max(1, (int) config('services.chat.room_lock_wait_seconds', 10));
 
-    private function lockedSend(string $room, string $uid, string $requestId, callable $work): mixed
-    {
-        // Persistent public rooms cannot be ended. Serialize their sends only
-        // against retries of the same operation; a room-wide lock made every
-        // message wait behind unrelated Firebase reads and writes.
-        $key = hash('sha256', $room.':'.$uid.':'.strtolower($requestId));
-
-        return Cache::lock('chat:send:'.$key, 120)->block(10, $work);
+        return Cache::lock('chat:room:'.hash('sha256', $room), $ttl)->block($wait, $work);
     }
 
     public function user(string $uid): array
@@ -91,9 +84,11 @@ class ChatService
             'content_title' => $s['content_title'] ?? null, 'is_host' => ($s['creator_id'] ?? '') === $uid,
             'is_admin' => $this->user($uid)['is_admin'], 'user_id' => $uid,
             'firebase_realtime' => true, 'sync_cursor' => (int) ($s['sync_cursor'] ?? 0),
+            'change_event_cursor' => (int) ($s['change_event_cursor'] ?? 0),
             'history_pagination' => true, 'first_unread_id' => $this->firstUnread($id, $uid),
             'last_read_message_id' => (string) ($this->store->get("reads/$uid/$id") ?? '0'),
             'last_message_id' => (string) ($this->store->get("rooms/$id/last_message_id") ?? '0'),
+            'shared_room_events' => $this->sharedRoomEventsEnabled(),
             'channel' => '', 'websocket_url' => '', 'watch_position_ms' => 0];
     }
 
@@ -196,15 +191,91 @@ class ChatService
         $updates['user_account_events/'.$uid.'/'.FirebaseChatStore::key($cursor)] = ['kind' => $kind, 'cursor' => $cursor];
     }
 
-    private function event(array &$updates, string $room, array $record, int $cursor, string $kind, ?array $members = null): void
+    private function sharedOnlyRoom(array $state): bool
     {
-        $updates["room_message_index/$room/".FirebaseChatStore::key($record['cursor'])] = ChatMessageIndex::entry($record);
-        foreach ($members ?? $this->members($room) as $uid => $member) {
-            $uid = (string) $uid;
-            $updates['user_sync_events/'.$uid.'/'.$room.'/'.FirebaseChatStore::key($cursor)] = [
-                'kind' => $kind, 'message_id' => $record['id'], 'cursor' => $cursor, 'overlay_live' => $kind === 'created'];
-            $this->accountEvent($updates, $uid, $cursor);
+        return $this->sharedRoomEventsEnabled()
+            && (bool) config('services.chat.shared_room_events_only', false)
+            && (bool) config('services.chat.shared_room_events_compatibility_verified', false)
+            && ($state['room_type'] ?? null) === 'global';
+    }
+
+    private function sharedRoomEventsEnabled(): bool
+    {
+        return (bool) config('services.chat.shared_room_events_enabled', false)
+            && (bool) config('services.chat.shared_room_events_publication_safe', false);
+    }
+
+    private function event(array &$updates, string $room, array $record, int $cursor, string $kind,
+        ?array $members = null, ?array $roomState = null, bool $legacyFanout = true): void
+    {
+        if (in_array($kind, ['created', 'deleted'], true)) {
+            $updates["room_message_index/$room/".FirebaseChatStore::key($record['cursor'])] = ChatMessageIndex::entry($record);
         }
+
+        if ($this->sharedRoomEventsEnabled()) {
+            $roomState ??= $this->store->get("rooms/$room/state") ?? [];
+            $sequence = (int) ($roomState['change_event_cursor'] ?? 0) + 1;
+            $updates["rooms/$room/state/change_event_cursor"] = $sequence;
+            $updates["rooms/$room/state/sync_cursor"] = $cursor;
+            $updates["rooms/$room/change_events/".FirebaseChatStore::key($cursor)] = [
+                'cursor' => $cursor,
+                'sequence' => $sequence,
+                'message_id' => (string) $record['id'],
+                'revision' => $cursor,
+                'kind' => $kind,
+            ];
+        }
+
+        if (! $legacyFanout && ($roomState['room_type'] ?? null) === 'global') {
+            $updates["rooms/$room/state/shared_only_through_cursor"] = $cursor;
+        }
+
+        if ($legacyFanout) {
+            foreach ($members ?? $this->members($room) as $uid => $member) {
+                $uid = (string) $uid;
+                $updates['user_sync_events/'.$uid.'/'.$room.'/'.FirebaseChatStore::key($cursor)] = [
+                    'kind' => $kind, 'message_id' => $record['id'], 'cursor' => $cursor, 'overlay_live' => $kind === 'created'];
+                $this->accountEvent($updates, $uid, $cursor);
+            }
+        }
+    }
+
+    /**
+     * Append a compact room-local unread event. The caller holds the room
+     * mutation lock and publishes this cursor with the canonical mutation in
+     * one RTDB multi-location update, so failed writes do not consume a cursor.
+     */
+    private function unreadEvent(array &$updates, string $room, array $state, string $kind, array $message): int
+    {
+        $cursor = (int) ($state['unread_event_cursor'] ?? 0) + 1;
+        $updates["rooms/$room/state/unread_event_cursor"] = $cursor;
+        $updates["rooms/$room/unread_events/".FirebaseChatStore::key($cursor)] = [
+            'cursor' => $cursor,
+            'message_id' => (string) $message['id'],
+            'sender_id' => (string) $message['sender_id'],
+            'kind' => $kind,
+            'deleted' => $kind === 'deleted',
+        ];
+
+        return $cursor;
+    }
+
+    private function unreadState(string $room, string $uid, int $eventCursor, array $badge, ?int $readAt = null): array
+    {
+        $path = "unread_state/$uid/$room";
+        $old = $this->store->get($path) ?? [];
+        $readCursor = (int) ($badge['last_read_message_id'] ?? 0);
+
+        return [
+            'room_id' => $room,
+            'event_cursor' => $eventCursor,
+            'read_cursor' => $readCursor,
+            'read_at' => $readAt ?? (int) ($this->store->get("read_timestamps/$uid/$room") ?? 0),
+            'unread_count' => (int) ($badge['unread_count'] ?? 0),
+            'first_unread_id' => $badge['first_unread_id'] ?? null,
+            'last_message_id' => (string) ($badge['last_message_id'] ?? '0'),
+            'revision' => (int) ($old['revision'] ?? 0) + 1,
+        ];
     }
 
     private function push(array &$updates, string $recipient, string $sender, string $room, int $cursor, string $kind, string $body, array $roomState, array $extra = []): void
@@ -279,12 +350,19 @@ class ChatService
                 'created_at_iso' => now()->utc()->toIso8601String(), 'cursor' => $cursor];
             $u = ["rooms/$room/messages/$id" => $r, "room_requests/$room/$uid/$request" => $id,
                 "rooms/$room/last_message_id" => $id, "rooms/$room/state/sync_cursor" => $cursor];
+            if (config('services.chat.realtime_unread_enabled', false)) {
+                $this->unreadEvent($u, $room, $s, 'created', $r);
+            }
             if ($s['room_type'] === 'invite' && empty($s['content_type'])) {
                 $u["rooms/$room/state/expires_at"] = now()->addHour()->valueOf();
                 $u["private_expiries/$room"] = now()->addHour()->valueOf();
             }
-            $members = $this->members($room);
-            $this->event($u, $room, $r, $cursor, 'created', $members);
+            $sharedOnly = $this->sharedOnlyRoom($s);
+            // Ordinary global sends do not need recipients unless legacy
+            // projections remain enabled. Private-room notifications still
+            // require the active member set.
+            $members = ($sharedOnly && $s['room_type'] === 'global') ? [] : $this->members($room);
+            $this->event($u, $room, $r, $cursor, 'created', $members, $s, ! $sharedOnly);
             $recipients = $s['room_type'] === 'invite' ? array_keys($members) : [];
             if ($reply) {
                 $recipients[] = $reply['user_id'];
@@ -301,14 +379,10 @@ class ChatService
             return $response;
         };
 
-        // Invite rooms can be ended or expired concurrently, so keep their
-        // room lifecycle lock. Global and title rooms stay open and can safely
-        // process different sends in parallel.
-        $persistentRoom = $room === 'global' || preg_match('/^(movie|episode)-[0-9]+$/D', $room) === 1;
-
-        $response = $persistentRoom
-            ? $this->lockedSend($room, $actor['uid'], $p['request_id'], $work)
-            : $this->locked($room, $work);
+        // Use the same room lock as block, removal and closure operations. The
+        // authorization read inside this lock is the single authoritative
+        // recheck, and the lock orders cursor allocation with publication.
+        $response = $this->locked($room, $work);
 
         $totalMs = (int) round((microtime(true) - $startedAt) * 1000);
         if ($totalMs >= 1000) {
@@ -324,13 +398,13 @@ class ChatService
         return $response;
     }
 
-    public function history(string $room, string $uid, ?int $before, ?int $after, bool $initial = false, int $limit = 30): array
+    public function history(string $room, string $uid, ?int $before, ?int $after, bool $initial = false, int $limit = 30, bool $latestInitial = false): array
     {
         $this->room($room, $uid);
         $limit = max(1, min(30, $limit));
         $firstUnread = $initial ? $this->firstUnread($room, $uid) : null;
         $initialAfter = null;
-        if ($initial && $before === null && $after === null && $firstUnread !== null) {
+        if ($initial && ! $latestInitial && $before === null && $after === null && $firstUnread !== null) {
             $after = max(0, (int) $firstUnread - 1);
             $initialAfter = (string) $after;
         }
@@ -371,16 +445,36 @@ class ChatService
         return (new ChatMessageIndex($this->store))->firstUnread($room, $uid, $after);
     }
 
-    public function sync(string $room, string $uid, int $cursor): array
+    public function sync(string $room, string $uid, int $cursor, bool $sharedProtocol = false, array $knownMessageIds = []): array
     {
-        $this->room($room, $uid);
-        $items = $this->store->query("user_sync_events/$uid/$room", '$key', $cursor + 1, null, 101, true);
+        $state = $this->room($room, $uid);
+        if (! $sharedProtocol && $cursor < (int) ($state['shared_only_through_cursor'] ?? 0)) {
+            abort(409, 'This client must be upgraded to recover shared room changes.');
+        }
+        $shared = $sharedProtocol && (int) ($state['change_event_cursor'] ?? 0) > 0;
+        $items = [];
+        if ($shared) {
+            // Merge durable shared history with user projections so an upgraded
+            // client can recover across a shared-only-to-legacy rollback.
+            foreach (["rooms/$room/change_events", "user_sync_events/$uid/$room"] as $path) {
+                foreach ($this->store->query($path, '$key', $cursor + 1, null, 101, true) as $key => $item) {
+                    $items[$key] = isset($items[$key]) && ! isset($item['sequence']) ? $items[$key] : $item;
+                }
+            }
+            ksort($items, SORT_STRING);
+            $more = count($items) > 100;
+            $items = array_slice($items, 0, 101, true);
+        } else {
+            $items = $this->store->query("user_sync_events/$uid/$room", '$key', $cursor + 1, null, 101, true);
+            $more = count($items) > 100;
+        }
         ksort($items);
-        $more = count($items) > 100;
         $events = [];
+        $knownMessageIds = array_fill_keys(array_map('strval', $knownMessageIds), true);
         foreach (array_slice($items, 0, 100) as $item) {
             $cursor = max($cursor, $item['cursor']);
-            if (in_array($item['kind'], ['created', 'deleted'])) {
+            if (in_array($item['kind'], ['created', 'deleted'])
+                && ! ($sharedProtocol && $item['kind'] === 'created' && isset($knownMessageIds[(string) $item['message_id']]))) {
                 $record = $this->store->get("rooms/$room/messages/".$item['message_id']);
                 if (! $record) {
                     continue;
@@ -403,11 +497,14 @@ class ChatService
             'kind' => 'read', 'snapshot_cursor' => (string) $snapshot, 'read_through' => (string) $read,
             'unread_count' => $unread['count'], 'last_read_message_id' => (string) $read,
             'last_message_id' => (string) ($this->store->get("rooms/$room/last_message_id") ?? '0'),
-            'first_unread_id' => $unread['first']];
+            'first_unread_id' => $unread['first'],
+            'unread_event_cursor' => (string) ($s['unread_event_cursor'] ?? 0),
+            'read_at' => (string) ($this->store->get("read_timestamps/$uid/$room") ?? 0)];
     }
 
-    public function unread(string $uid, string $type = 'global', ?string $content = null): array
+    public function unread(string $uid, string $type = 'global', ?string $content = null, bool $rtdb2 = false): array
     {
+        $realtime = $rtdb2 && (bool) config('services.chat.realtime_unread_enabled', false);
         // A launcher counts only rooms reachable from its tabs. In particular,
         // title chats and Watch Together rooms never inflate the main launcher.
         $contentKeys = $content === null ? [] : [$content];
@@ -433,7 +530,30 @@ class ChatService
                 $matchingTitle = in_array($type, ['movie', 'episode'], true) && ($s['content_type'] ?? null) === $type
                     && in_array((string) ($s['content_id'] ?? ''), $contentKeys, true);
                 if ($ordinary || $matchingTitle) {
-                    $rooms[] = $this->badge((string) $id, $uid, $snapshot, $s);
+                    if ($realtime) {
+                        $rooms[] = $this->locked((string) $id, function () use ($id, $uid, $snapshot) {
+                            // Sends, deletes, and reads use this same room lock.
+                            // Capture read cursor, event watermark, and count in
+                            // one snapshot before listeners attach.
+                            $state = $this->room((string) $id, $uid);
+                            $badge = $this->badge((string) $id, $uid, $snapshot, $state);
+                            $eventCursor = (int) ($state['unread_event_cursor'] ?? 0);
+                            $readAt = (int) ($this->store->get("read_timestamps/$uid/$id") ?? 0);
+                            $unreadState = $this->unreadState((string) $id, $uid, $eventCursor, $badge, $readAt);
+                            $this->store->update(["unread_state/$uid/$id" => $unreadState]);
+
+                            return array_merge($badge, [
+                                'event_cursor' => (string) $eventCursor,
+                                'read_cursor' => (string) $unreadState['read_cursor'],
+                                'read_at' => (string) $readAt,
+                                'read_revision' => (string) $unreadState['revision'],
+                                'metadata_path' => "chat_v1/rooms/$id/unread_events",
+                                'read_state_path' => "chat_v1/unread_state/$uid/$id",
+                            ]);
+                        });
+                    } else {
+                        $rooms[] = $this->badge((string) $id, $uid, $snapshot, $s);
+                    }
                 }
             } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
                 if (! in_array($e->getStatusCode(), [403, 404, 410])) {
@@ -442,8 +562,15 @@ class ChatService
             }
         }
 
-        return ['rooms' => $rooms, 'total_unread' => array_sum(array_column($rooms, 'unread_count')), 'user_id' => $uid, 'is_admin' => $this->user($uid)['is_admin'],
-            'channels' => [], 'websocket_url' => '', 'firebase_realtime' => false, 'event_cursor' => (string) $snapshot];
+        $result = ['rooms' => $rooms, 'total_unread' => array_sum(array_column($rooms, 'unread_count')), 'user_id' => $uid, 'is_admin' => $this->user($uid)['is_admin'],
+            'channels' => [], 'websocket_url' => '', 'firebase_realtime' => $realtime, 'event_cursor' => (string) $snapshot,
+            'unread_protocol' => $realtime ? 1 : 0];
+        if ($realtime) {
+            $result['user_rooms_path'] = "chat_v1/user_rooms/$uid";
+            $result['account_room_ids'] = array_map('strval', array_keys($this->store->get("user_rooms/$uid") ?? []));
+        }
+
+        return $result;
     }
 
     public function read(string $room, string $uid, string $id): array
@@ -453,11 +580,24 @@ class ChatService
             $this->message($room, $id);
             $read = max((int) $id, (int) $this->store->get("reads/$uid/$room"));
             $u = ["reads/$uid/$room" => $read];
+            $readAt = (int) ($this->store->get("read_timestamps/$uid/$room") ?? 0);
+            if ($read > (int) ($this->store->get("reads/$uid/$room") ?? 0)) {
+                $readAt = now()->valueOf();
+                $u["read_timestamps/$uid/$room"] = $readAt;
+            }
             $cursor = $this->store->nextCursor();
             $this->accountEvent($u, $uid, $cursor);
             $this->store->update($u);
+            $state = $this->room($room, $uid);
+            $badge = $this->badge($room, $uid, $cursor, $state);
+            $eventCursor = (int) ($state['unread_event_cursor'] ?? 0);
+            $unreadState = $this->unreadState($room, $uid, $eventCursor, $badge, $readAt);
+            $this->store->update(["unread_state/$uid/$room" => $unreadState]);
+            $badge['event_cursor'] = (string) $eventCursor;
+            $badge['read_at'] = (string) $readAt;
+            $badge['read_revision'] = (string) $unreadState['revision'];
 
-            return ['room_id' => $room, 'last_read_message_id' => (string) $read, 'badge' => $this->badge($room, $uid, $cursor)];
+            return ['room_id' => $room, 'last_read_message_id' => (string) $read, 'badge' => $badge];
         });
     }
 
@@ -479,7 +619,8 @@ class ChatService
             }
             $cursor = $this->store->nextCursor();
             $u = ["rooms/$room/messages/$id" => $r, "rooms/$room/state/sync_cursor" => $cursor];
-            $this->event($u, $room, $r, $cursor, 'reactions');
+            $sharedOnly = $this->sharedOnlyRoom($roomState);
+            $this->event($u, $room, $r, $cursor, 'reactions', $sharedOnly ? [] : null, $roomState, ! $sharedOnly);
             if ($active) {
                 $this->push($u, $r['sender_id'], $uid, $room, $cursor, 'reaction', $actor['name']." reacted $emoji to your message.", $roomState, ['message_id' => $id]);
             }
@@ -506,13 +647,14 @@ class ChatService
     public function pin(array $actor, string $room, string $id, bool $active): array
     {
         return $this->locked($room, function () use ($actor, $room, $id, $active) {
-            $this->room($room, $actor['uid'], true);
+            $roomState = $this->room($room, $actor['uid'], true);
             abort_unless($actor['is_admin'], 403, 'Administrator access is required.');
             $r = $this->message($room, $id);
             abort_if($r['deleted'], 422);
             $cursor = $this->store->nextCursor();
             $u = ["rooms/$room/pins/$id" => $active ?: null];
-            $this->event($u, $room, $r, $cursor, 'pins');
+            $sharedOnly = $this->sharedOnlyRoom($roomState);
+            $this->event($u, $room, $r, $cursor, 'pins', $sharedOnly ? [] : null, $roomState, ! $sharedOnly);
             $this->store->update($u);
 
             return ['pinned' => $active];

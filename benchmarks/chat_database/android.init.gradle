@@ -1,0 +1,6 @@
+// Benchmark-only heap allowance for synthetic 100k-row legacy JSON snapshots.
+allprojects {
+    tasks.withType(Test).configureEach {
+        maxHeapSize = '3g'
+    }
+}

@@ -1,0 +1,57 @@
+{
+  "environment" : "Actual SDK client, existing Firebase source fixture, synthetic HTTP and actual temporary app SQLite, measured transactions",
+  "results" : [
+    {
+      "counts" : {
+        "commits" : 1,
+        "history_api" : 0,
+        "implicit_write_statements" : 0,
+        "message_records_delivered" : 0,
+        "persistence_callbacks" : 1,
+        "rollbacks" : 0,
+        "sync_api" : 1,
+        "transaction_begins" : 1
+      },
+      "scenario" : "realtime_initial_recovery"
+    },
+    {
+      "counts" : {
+        "commits" : 1,
+        "history_api" : 0,
+        "implicit_write_statements" : 0,
+        "message_records_delivered" : 1,
+        "persistence_callbacks" : 1,
+        "rollbacks" : 0,
+        "sync_api" : 0,
+        "transaction_begins" : 1
+      },
+      "scenario" : "direct_realtime_delivery"
+    },
+    {
+      "counts" : {
+        "commits" : 1,
+        "history_api" : 0,
+        "implicit_write_statements" : 0,
+        "message_records_delivered" : 0,
+        "persistence_callbacks" : 1,
+        "rollbacks" : 0,
+        "sync_api" : 0,
+        "transaction_begins" : 1
+      },
+      "scenario" : "matching_shared_created"
+    },
+    {
+      "counts" : {
+        "commits" : 1,
+        "history_api" : 0,
+        "implicit_write_statements" : 0,
+        "message_records_delivered" : 0,
+        "persistence_callbacks" : 2,
+        "rollbacks" : 1,
+        "sync_api" : 1,
+        "transaction_begins" : 2
+      },
+      "scenario" : "failed_persistence_then_recovery"
+    }
+  ]
+}

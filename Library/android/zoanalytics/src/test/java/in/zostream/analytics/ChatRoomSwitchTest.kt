@@ -21,6 +21,98 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ChatRoomSwitchTest {
+    @Test fun unreadAndRoomConsumersShareOneLeaseTimerAndRoomGrant() {
+        val scopes = mutableListOf<String>()
+        var unreadGrants = 0
+        var roomGrants = 0
+        val owner = "coordinator-test-${System.nanoTime()}"
+        val request: (String, JSONObject?, (JSONObject?, String?) -> Unit) -> Unit = { _, body, callback ->
+            scopes += body?.optString("active_room_id").orEmpty()
+            callback(JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 1), null)
+        }
+        val account = ChatFirebaseLeaseCoordinator.register(owner, "account", null, request) { data, _ -> if (data != null) unreadGrants++ }
+        shadowOf(Looper.getMainLooper()).idle()
+        val room = ChatFirebaseLeaseCoordinator.register(owner, "room", "r", request) { data, _ -> if (data != null) roomGrants++ }
+        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+
+        assertEquals(listOf("", "r", "r"), scopes)
+        assertTrue(unreadGrants >= 3)
+        assertTrue(roomGrants >= 2)
+        room.close(); account.close()
+    }
+
+    @Test fun unreadStreamClosesAndFallsBackWhenTheServerDisablesTheFeatureFlag() {
+        val observers = linkedMapOf<String, (JSONObject) -> Unit>()
+        val source = object : ChatFirebaseSource {
+            override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
+            override fun invalidate(owner: String, uid: String) = Unit
+            override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                observers[path] = onValue
+                return Closeable { observers.remove(path) }
+            }
+            override fun observeChildren(path: String, limit: Int, afterCursor: Long, onChild: (String, JSONObject) -> Unit, onError: () -> Unit) = Closeable {}
+        }
+        var recoveries = 0
+        val stream = ChatFirebaseUnreadStream(source, "owner", "chat_v1/user_rooms/u", emptyList(), emptySet(), { true },
+            { _, _, callback -> callback(JSONObject().put("realtime_unread_enabled", false), null) },
+            { _, _ -> }, { _, _ -> }, { recoveries++ }, {})
+        stream.start(); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, recoveries)
+        assertEquals(1, stream.leaseRefreshRequestCount)
+        assertTrue(observers.isEmpty())
+        stream.close()
+    }
+
+    @Test fun unreadMetadataStreamDeduplicatesEventsRejectsStaleReadsAndRecoversCursorGaps() {
+        val observers = linkedMapOf<String, (JSONObject) -> Unit>()
+        val children = linkedMapOf<String, (String, JSONObject) -> Unit>()
+        val closed = mutableSetOf<String>()
+        val source = object : ChatFirebaseSource {
+            override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
+            override fun invalidate(owner: String, uid: String) = Unit
+            override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                if (path.endsWith("unread_events")) { assertEquals(2L, afterCursor); assertEquals(500, limit) }
+                observers[path] = onValue
+                return Closeable { observers.remove(path); closed += path }
+            }
+            override fun observeChildren(path: String, limit: Int, afterCursor: Long, onChild: (String, JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                assertEquals("chat_v1/rooms/r/unread_events", path); assertEquals(500, limit); assertEquals(2L, afterCursor)
+                children[path] = onChild
+                return Closeable { children.remove(path); closed += path }
+            }
+        }
+        val events = mutableListOf<JSONObject>()
+        val reads = mutableListOf<JSONObject>()
+        var recoveries = 0
+        val stream = ChatFirebaseUnreadStream(source, "owner", "chat_v1/user_rooms/u", listOf(
+            ChatFirebaseUnreadStream.RoomPath("r", "chat_v1/rooms/r/unread_events", "chat_v1/unread_state/u/r", 2)
+        ), setOf("r"), { true }, { path, _, callback ->
+            callback(if (path == "firebase/lease") JSONObject().put("refresh_after_seconds", 30) else JSONObject(), null)
+        }, { _, event -> events += event }, { _, state -> reads += state }, { recoveries++ }, {})
+        try {
+            stream.start(); shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, stream.leaseRefreshRequestCount)
+            children.getValue("chat_v1/rooms/r/unread_events")("e3", JSONObject().put("cursor", 3).put("kind", "created").put("message_id", "51").put("sender_id", "bob"))
+            children.getValue("chat_v1/rooms/r/unread_events")("e3", JSONObject().put("cursor", 3).put("kind", "created").put("message_id", "51").put("sender_id", "bob"))
+            assertEquals(1, events.size)
+            assertFalse(events.single().has("body"))
+            children.getValue("chat_v1/rooms/r/unread_events")("e4", JSONObject().put("cursor", 4).put("kind", "created").put("message_id", "52").put("sender_id", "bob"))
+            children.getValue("chat_v1/rooms/r/unread_events")("e6", JSONObject().put("cursor", 6).put("kind", "created").put("message_id", "54").put("sender_id", "bob"))
+            assertEquals(1, recoveries)
+            val readPath = "chat_v1/unread_state/u/r"
+            observers.getValue(readPath)(JSONObject().put("value", JSONObject().put("revision", 2).put("read_cursor", "51")))
+            observers.getValue(readPath)(JSONObject().put("value", JSONObject().put("revision", 1).put("read_cursor", "50")))
+            assertEquals(1, reads.size)
+            assertEquals("2", reads.single().getString("read_revision"))
+            assertEquals(3, observers.size)
+        } finally {
+            stream.close()
+            assertTrue(observers.isEmpty())
+            assertEquals(4, closed.size)
+        }
+    }
+
     @Test fun firebaseMessageStreamDeliversNewMessagesAndSyncsOtherEvents() {
         val observers = mutableMapOf<String, (JSONObject) -> Unit>()
         val source = object : ChatFirebaseSource {
@@ -32,30 +124,76 @@ class ChatRoomSwitchTest {
                 onValue(if (path == ".info/connected") JSONObject().put("value", true) else JSONObject())
                 return Closeable { observers.remove(path) }
             }
+            override fun observeChildren(path: String, limit: Int, afterCursor: Long, onChild: (String, JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                assertEquals("chat_v1/rooms/17/change_events", path); assertEquals(4L, afterCursor); assertEquals(500, limit)
+                observers[path] = { snapshot -> snapshot.keys().forEach { key -> snapshot.optJSONObject(key)?.let { onChild(key, it) } } }
+                return Closeable { observers.remove(path) }
+            }
         }
         var syncs = 0
         val messages = mutableListOf<Pair<JSONObject, Boolean>>()
         val stream = ChatFirebaseStream(source, "owner", "17", 4, { true }, { path, _, callback ->
             val response = if (path == "firebase/lease") JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 60)
             else {
-                assertEquals("rooms/17/sync?cursor=4", path)
                 syncs++
-                JSONObject().put("next_cursor", 4)
+                assertEquals(if (syncs == 1) "rooms/17/sync?cursor=4" else "rooms/17/sync?cursor=5", path)
+                if (syncs == 1) JSONObject().put("next_cursor", 4)
+                else JSONObject().put("next_cursor", 6).put("events", org.json.JSONArray().put(
+                    JSONObject().put("kind", "reactions").put("cursor", 6).put("sequence", 6).put("message_id", "501")
+                ))
             }
             callback(response, null)
-        }, {}, { _, _ -> }, { item, overlay -> messages.add(item to overlay) })
+        }, {}, { _, _ -> }, { item, overlay -> messages.add(item to overlay) }, sharedRoomEvents = true, initialChangeSequence = 4)
         stream.start()
         val looper = shadowOf(Looper.getMainLooper())
         looper.idleFor(java.time.Duration.ofSeconds(1))
         val record = JSONObject().put("id", "501").put("room_id", "17").put("sender_id", "bob").put("sender_name", "#Bob")
             .put("client_op_id", "request").put("body", "Live").put("created_at_iso", "2026-11-27T00:00:00Z").put("cursor", 5)
         observers.getValue("chat_v1/rooms/17/messages")(JSONObject().put("00000000000000000501", record))
+        observers.getValue("chat_v1/rooms/17/change_events")(JSONObject().put("00000000000000000005",
+            JSONObject().put("cursor", 5).put("sequence", 5).put("kind", "created").put("message_id", "501")))
         looper.idleFor(java.time.Duration.ofSeconds(1))
-        assertTrue(syncs >= 1)
+        assertEquals("A directly delivered new message must not cause another sync request", 1, syncs)
         assertEquals("bob", messages.single().first.getString("user_id"))
         assertFalse(messages.single().second)
+        observers.getValue("chat_v1/rooms/17/change_events")(JSONObject().put("00000000000000000006",
+            JSONObject().put("cursor", 6).put("sequence", 6).put("kind", "reactions").put("message_id", "501")))
+        looper.idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals("A reaction still requires authorized sync", 2, syncs)
         stream.close()
         assertTrue(observers.isEmpty())
+    }
+
+    @Test fun sharedEventListenerDetachesWhenLeaseReportsRollback() {
+        val children = linkedMapOf<String, (String, JSONObject) -> Unit>()
+        val source = object : ChatFirebaseSource {
+            override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
+            override fun invalidate(owner: String, uid: String) = Unit
+            override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                if (path == ".info/connected") onValue(JSONObject().put("value", true))
+                return Closeable { }
+            }
+            override fun observeChildren(path: String, limit: Int, afterCursor: Long, onChild: (String, JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                children[path] = onChild
+                return Closeable { children.remove(path) }
+            }
+        }
+        var leases = 0
+        val stream = ChatFirebaseStream(source, "owner", "17", 0, { true }, { path, _, callback ->
+            if (path == "firebase/lease") {
+                leases++
+                callback(JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 1)
+                    .put("shared_room_events_enabled", leases == 1), null)
+            } else callback(JSONObject().put("next_cursor", 0), null)
+        }, {}, { _, _ -> }, { _, _ -> }, sharedRoomEvents = true)
+        stream.start()
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        assertTrue(children.containsKey("chat_v1/rooms/17/change_events"))
+        looper.idleFor(java.time.Duration.ofSeconds(1))
+        assertFalse(children.containsKey("chat_v1/rooms/17/change_events"))
+        assertEquals(2, stream.leaseRefreshRequestCount)
+        stream.close()
     }
 
     @Test fun visibleTranscriptPublishesHiddenStateOnSwitchAndCloseWithoutStoppingTheSocketEarly() {

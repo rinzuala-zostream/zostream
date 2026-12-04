@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\SessionTokenModel;
 use App\Models\New\ActiveStream;
 use App\Models\New\Devices;
+use App\Services\Chat\FirebaseChatStore;
 use App\Http\Middleware\IdleSessionMiddleware;
 use App\Support\AdminAccess;
 use DB;
@@ -16,7 +17,8 @@ class TokenController extends Controller
 {
     public function __construct(
         private readonly AdminAccess $adminAccess,
-        private readonly IdleSessionMiddleware $idleSession
+        private readonly IdleSessionMiddleware $idleSession,
+        private readonly FirebaseChatStore $chatStore
     ) {}
 
     /**
@@ -76,6 +78,7 @@ class TokenController extends Controller
 
         // Refresh token expired
         if ($record->refresh_expires_at->isPast()) {
+            $this->revokeFirebaseLease($record);
             $record->delete();
 
             return response()->json([
@@ -86,6 +89,7 @@ class TokenController extends Controller
 
         if ($this->adminAccess->isAdmin((string) $record->user_id)) {
             if ($this->idleSession->isExpired($record)) {
+                $this->revokeFirebaseLease($record);
                 $record->delete();
 
                 return response()->json([
@@ -163,7 +167,8 @@ class TokenController extends Controller
             ], 422);
         }
 
-        DB::transaction(function () use ($request) {
+        $revokedSession = null;
+        DB::transaction(function () use ($request, &$revokedSession) {
             $recordId = SessionTokenModel::findByAccessToken($request->access_token)?->getKey();
             $record = $recordId
                 ? SessionTokenModel::whereKey($recordId)->lockForUpdate()->first()
@@ -179,11 +184,32 @@ class TokenController extends Controller
             }
 
             if ($record) {
+                $revokedSession = clone $record;
                 $record->delete();
             }
         });
 
+        if ($revokedSession) {
+            $this->revokeFirebaseLease($revokedSession);
+        }
+
         return response()->json(['status' => 'success', 'message' => 'Logged out successfully']);
+    }
+
+    private function revokeFirebaseLease(SessionTokenModel $record): void
+    {
+        if (! $record->device_id) {
+            return;
+        }
+
+        $key = hash('sha256', (string) $record->getKey().':'.$record->device_id);
+        try {
+            $this->chatStore->update(["access/{$record->user_id}/$key" => null]);
+        } catch (\Throwable $e) {
+            // Rules still expire the lease within 90 seconds. Keep logout successful
+            // when Firebase is temporarily unavailable, and leave an observable error.
+            report($e);
+        }
     }
 
     private function stopDevicePlayback($userId, string $deviceToken): void
