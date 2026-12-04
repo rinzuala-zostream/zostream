@@ -264,9 +264,18 @@ class PpvOwnerLedger
         })->values()->all();
     }
 
-    public function statement(Collection $all, string $start, string $end): array
+    public function statement(Collection $all, string $start, string $end, bool $includePayments = true): array
     {
         $selected = $this->between($all, $start, $end);
+        $summary = DB::table('ppv_owner_allocations as a')
+            ->join('ppv_owner_payments as p', 'p.id', '=', 'a.payment_id')
+            ->whereIn('a.earning_id', $selected->pluck('id'))
+            ->selectRaw('COUNT(DISTINCT p.id) as payment_count, MAX(p.paid_on) as last_paid_on')->first();
+        $paymentSummary = ['count' => (int) $summary->payment_count, 'last_paid_on' => $summary->last_paid_on];
+        if (! $includePayments) {
+            return ['totals' => $this->totals($selected), 'payment_summary' => $paymentSummary,
+                'sales_count' => $selected->where('eligible', true)->count()];
+        }
         $allocations = DB::table('ppv_owner_allocations')->whereIn('earning_id', $selected->pluck('id'))
             ->selectRaw('payment_id, SUM(amount_cents) as allocated_cents')->groupBy('payment_id')->get()->keyBy('payment_id');
         $payments = DB::table('ppv_owner_payments')->whereIn('id', $allocations->keys())->orderByDesc('paid_on')->get()
@@ -277,7 +286,7 @@ class PpvOwnerLedger
                 return $row;
             });
 
-        return ['totals' => $this->totals($selected), 'payments' => $payments, 'sales_count' => $selected->count()];
+        return ['totals' => $this->totals($selected), 'payments' => $payments, 'payment_summary' => $paymentSummary, 'sales_count' => $selected->where('eligible', true)->count()];
     }
 
     public function report(array $scope, string $start, string $end, string $group): array

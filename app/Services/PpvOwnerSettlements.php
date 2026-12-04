@@ -62,7 +62,7 @@ class PpvOwnerSettlements
             if ($periodRows->contains(fn ($r) => $r->eligible && $r->review_reason !== null)) {
                 continue;
             }
-            $report = $this->ledger->statement($rows, $period->starts_on, $period->ends_on);
+            $report = $this->ledger->statement($rows, $period->starts_on, $period->ends_on, false);
             $invoice = $this->issueInvoice($scope, $period->starts_on, $period->ends_on, $period->owner_name,
                 $period->id, hash('sha256', 'scheduled:'.$period->id), 'scheduler', $report,
                 $report['sales_count']);
@@ -176,7 +176,7 @@ class PpvOwnerSettlements
         $number = 'PPV-'.now(PpvOwnerLedger::TIMEZONE)->format('Ymd').'-'.strtoupper(str_replace('-', '', $id));
         $snapshot = ['scope_key' => $this->key($scope), 'content_title' => $scope['item']->title,
             'owner_name' => $owner, 'start' => $start, 'end' => $end, 'totals' => $report['totals'],
-            'payments' => $report['payments']->all(), 'issued_at' => now(PpvOwnerLedger::TIMEZONE)->toIso8601String(), 'sales_count' => $salesCount];
+            'payment_summary' => $report['payment_summary'], 'issued_at' => now(PpvOwnerLedger::TIMEZONE)->toIso8601String(), 'sales_count' => $salesCount];
         DB::table('ppv_owner_invoices')->insert(['id' => $id, 'number' => $number, 'scope_key' => $this->key($scope),
             'request_id' => $requestId, 'request_hash' => $hash, 'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
             'created_by' => $actor, 'created_at' => now(), 'updated_at' => now()]);

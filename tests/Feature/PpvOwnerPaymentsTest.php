@@ -209,10 +209,38 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->postJson($this->base.'/owner-payments', $this->payment())->assertCreated();
         $snapshot = json_decode(DB::table('ppv_owner_invoices')->value('snapshot'), true);
         $this->assertSame(7000, $snapshot['totals'][0]['balance_cents']);
+        $this->assertSame(1, $snapshot['sales_count']);
+        $this->assertSame(['count' => 0, 'last_paid_on' => null], $snapshot['payment_summary']);
+        $this->assertArrayNotHasKey('payments', $snapshot);
         $this->assertSame(2000, $this->report()['totals'][0]['balance_cents']);
+        $ledger = app(PpvOwnerLedger::class);
+        $scope = $ledger->scope('movie', 'movie-one');
+        $summary = $ledger->statement($ledger->earnings($scope), '2026-11-01', '2026-11-30', false);
+        $this->assertSame(['count' => 1, 'last_paid_on' => '2026-12-04'], $summary['payment_summary']);
+        $this->assertArrayNotHasKey('payments', $summary);
         $pdf = $this->get('/api/v4/admin/catalog/ppv/owner-invoices/'.$invoiceId.'/pdf')->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringStartsWith('%PDF', $pdf->getContent());
         $this->assertCount(1, $this->report()['invoices']);
+    }
+
+    public function test_invoice_stays_one_page_with_large_legacy_payment_history(): void
+    {
+        $total = ['currency' => 'INR', 'earned_cents' => 2000000, 'paid_cents' => 1200000,
+            'balance_cents' => 800000, 'status' => 'Partially paid'];
+        $snapshot = ['content_title' => 'Sample movie', 'owner_name' => 'Sample owner',
+            'start' => '2026-11-01', 'end' => '2026-11-30', 'issued_at' => '2026-12-01T00:00:00+05:30',
+            'sales_count' => 100, 'totals' => [$total],
+            'payments' => array_fill(0, 1000, ['paid_on' => '2026-12-02', 'reference' => 'HISTORY-ROW'])];
+        $html = view('ppv-owner-invoice', ['number' => 'SAMPLE-INVOICE', 'statement' => $snapshot, 'live' => null])->render();
+        $this->assertStringContainsString('01 Nov 2026', $html);
+        $this->assertStringContainsString('30 Nov 2026', $html);
+        $this->assertStringContainsString('2026-11-30 23:59:59 IST', $html);
+        $this->assertStringContainsString('<b>100</b> PPV purchases', $html);
+        $this->assertStringContainsString('1,000 owner payment(s)', $html);
+        $this->assertStringNotContainsString('HISTORY-ROW', $html);
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->setPaper('a4');
+        $pdf->output();
+        $this->assertSame(1, $pdf->getDomPDF()->getCanvas()->get_page_count());
     }
 
     public function test_india_boundaries_legacy_fallback_currencies_and_refunds(): void
@@ -527,6 +555,9 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->assertSame(7000, $report['totals'][0]['earned_cents']);
         $this->assertSame(8000, $report['totals'][0]['collected_cents']);
         $this->assertSame(1, $report['totals'][0]['purchase_count']);
+        $scope = app(PpvOwnerLedger::class)->scope('movie', 'movie-one');
+        $statement = app(PpvOwnerLedger::class)->statement(app(PpvOwnerLedger::class)->earnings($scope), '2026-11-01', '2026-11-30', false);
+        $this->assertSame(1, $statement['sales_count']);
         $this->assertSame(1, DB::table('ppv_owner_earnings')->where('excluded_reason', 'duplicate_transaction')->count());
         $this->getJson('/api/v4/admin/catalog/ppv/purchases?type=movie&id=movie-one')->assertOk()->assertJsonPath('data.summary.purchase_count', 1)->assertJsonPath('data.data.total', 1);
         $this->get('/ppv/movie/movie-one')->assertOk()->assertViewHas('summary', fn ($s) => $s['purchases'] === 1 && $s['currencies']['INR'] === 80);

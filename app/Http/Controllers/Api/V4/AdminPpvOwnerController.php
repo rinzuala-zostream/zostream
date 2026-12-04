@@ -87,10 +87,10 @@ class AdminPpvOwnerController extends Controller
             }
             $this->settlements->refresh($scope);
             $this->ledger->assertPayable($this->ledger->between($this->ledger->earnings($scope), $data['start'], $data['end']));
-            $report = $this->ledger->report($scope, $data['start'], $data['end'], $data['group'] ?? 'monthly');
+            $report = $this->ledger->statement($this->ledger->earnings($scope), $data['start'], $data['end'], false);
             $invoice = $this->settlements->issueInvoice($scope, $data['start'], $data['end'], $data['owner_name'],
                 $data['request_id'], $hash, (string) $request->input('auth_user_id'), $report,
-                $this->ledger->between($this->ledger->earnings($scope), $data['start'], $data['end'])->count());
+                $report['sales_count']);
 
             return response()->json(['data' => $invoice], 201);
         });
@@ -175,14 +175,13 @@ class AdminPpvOwnerController extends Controller
             $live = $this->ledger->lockedKey($snapshot['scope_key'], function ($scope) use ($snapshot) {
                 $this->ledger->sync($scope);
 
-                return $this->ledger->statement($this->ledger->earnings($scope), $snapshot['start'], $snapshot['end']);
+                return $this->ledger->statement($this->ledger->earnings($scope), $snapshot['start'], $snapshot['end'], false);
             });
         } catch (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException|\Illuminate\Database\Eloquent\ModelNotFoundException) {
             // An issued invoice remains downloadable if its content has been deleted.
         }
 
-        return Pdf::loadView('ppv-owner-invoice', ['number' => $invoice->number, 'statement' => $snapshot, 'live' => $live,
-            'payments' => $live ? $live['payments']->map(fn ($p) => (array) $p)->all() : $snapshot['payments']])
+        return Pdf::loadView('ppv-owner-invoice', ['number' => $invoice->number, 'statement' => $snapshot, 'live' => $live])
             ->setPaper('a4')->download($invoice->number.'.pdf');
     }
 
