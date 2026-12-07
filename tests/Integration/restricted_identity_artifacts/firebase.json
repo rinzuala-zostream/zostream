@@ -1,0 +1,23 @@
+{
+  "database": {
+    "rules": "/Volumes/buannel/zostream-api/zostream/tests/Integration/restricted_identity_artifacts/database.rules.json"
+  },
+  "emulators": {
+    "singleProjectMode": false,
+    "database": {
+      "host": "127.0.0.1",
+      "port": 9014
+    },
+    "ui": {
+      "enabled": false
+    },
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4414
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4514
+    }
+  }
+}

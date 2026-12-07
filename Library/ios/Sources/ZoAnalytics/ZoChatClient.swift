@@ -137,6 +137,9 @@ public final class ZoChatClient {
     /// Recovery replay hint only; never an RTDB query boundary or coverage proof.
     public var localAppliedRecoveryCursor: UInt64?
     public var durableSyncApplier: (@MainActor (ChatDurableSyncBatch) async throws -> Void)?
+    /// Returns verified contiguous message coverage for the currently requested room.
+    /// A nil/false result deliberately keeps the bounded latest-page recovery query.
+    public var messageCoverage: ((String) -> (Bool, UInt64?))?
     public var onMessage: ((ChatMessage) -> Void)?
     private struct PendingSend {
         let roomID: String
@@ -542,7 +545,8 @@ public final class ZoChatClient {
         }, message: { [weak self] message, overlay in
             self?.receiveFirebaseMessage(message, overlay: overlay)
         }, sharedRoomEvents: room?.shared_room_events == true,
-           initialChangeSequence: room?.change_event_cursor ?? 0, persist: durableSyncApplier)
+           initialChangeSequence: room?.change_event_cursor ?? 0, persist: durableSyncApplier,
+           messageCoverage: roomID.map { id in { [weak self] in self?.messageCoverage?(id) ?? (false, nil) } })
         firebaseStream = stream
         stream.start()
     }

@@ -1,0 +1,23 @@
+{
+  "database": {
+    "rules": "/Volumes/buannel/zostream-api/zostream/tests/Integration/atomic_leaf/artifacts/database.rules.json"
+  },
+  "emulators": {
+    "singleProjectMode": false,
+    "database": {
+      "host": "127.0.0.1",
+      "port": 9004
+    },
+    "ui": {
+      "enabled": false
+    },
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4404
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4504
+    }
+  }
+}

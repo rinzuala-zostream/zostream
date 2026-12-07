@@ -63,7 +63,7 @@ class ChatController extends Controller
                     'moment' => 'nullable|array', 'moment.seconds' => 'required_with:moment|integer|min:0|max:86400',
                     'moment.content_type' => 'required_with:moment|in:movie,episode', 'moment.content_id' => 'required_with:moment|string|max:80',
                     'isChildMode' => 'sometimes|boolean', 'age_restriction' => 'sometimes|boolean',
-                ]));
+                ]), $r->attributes->get('auth_session_token_id'));
             case 'history':
             case 'sync':
                 $p = $r->validate(['cursor' => 'nullable|integer|min:0|max:9007199254740991', 'before' => 'nullable|integer|min:0|max:9007199254740991', 'after' => 'nullable|integer|min:0|max:9007199254740991', 'limit' => 'nullable|integer|min:1|max:30']);
@@ -149,7 +149,8 @@ class ChatController extends Controller
     private function firebase(Request $r, array $actor, bool $token): array
     {
         $session = SessionTokenModel::find($r->attributes->get('auth_session_token_id'));
-        abort_unless($session && $session->user_id === $actor['uid'] && $session->access_expires_at->isFuture(), 401);
+        abort_unless($session && $session->user_id === $actor['uid'] && $session->access_expires_at->isFuture()
+            && ! in_array($session->revocation_state, ['revoking', 'revoked'], true), 401);
         $key = hash('sha256', (string) $session->getKey().':'.$session->device_id);
         $uid = $actor['uid'];
         $room = $r->validate(['active_room_id' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{1,80}$/D']])['active_room_id'] ?? null;

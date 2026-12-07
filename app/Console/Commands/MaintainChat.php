@@ -15,6 +15,7 @@ class MaintainChat extends Command
 
     public function handle(ChatService $chat): int
     {
+        $chat->promotePublicationOutbox();
         foreach ($chat->store->query('push_outbox', 'status', 'pending', 'pending', 100, true) as $id => $item) {
             DeliverChatPush::dispatch((string) $id);
         }

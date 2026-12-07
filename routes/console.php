@@ -70,6 +70,10 @@ Schedule::command('channel-uploads:prune')->hourly()->withoutOverlapping();
 
 Schedule::command('chat:maintain')->everyMinute()->withoutOverlapping(5);
 
+// Reconcile SQL revocations that were interrupted before Firebase projection.
+Schedule::call(fn () => app(\App\Services\Chat\ChatSessionRevocationService::class)->processPending())
+    ->name('chat-session-revocations')->everyMinute()->withoutOverlapping(5);
+
 Schedule::command('engagement:queue')
     ->everyFiveMinutes()
     ->timezone('Asia/Kolkata')

@@ -1,0 +1,10 @@
+{
+  "environment": "Robolectric actual importer; Python generated fixture in separate process; RSS sampled ~20ms plus ps cost; heap samples include garbage",
+  "source_bytes": 79326968,
+  "baseline_used_heap_bytes": 78144520,
+  "sampled_peak_heap_bytes": 331604616,
+  "baseline_process_rss_bytes": 289964032,
+  "sampled_peak_process_rss_bytes": 496844800,
+  "import_and_latest30_ms": 5339.473375,
+  "source_retained": true
+}

@@ -13,9 +13,18 @@ public protocol ChatFirebaseSource: AnyObject {
     func invalidate(owner: String, uid: String)
     func observe(path: String, limit: UInt?, afterCursor: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                  onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void
+    func observeMessages(path: String, limit: UInt, coverageVerified: Bool, coveredThrough: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+                         onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void
     func observeChildren(path: String, limit: UInt, afterCursor: UInt64,
                          onChild: @escaping @MainActor @Sendable (String, [String: Any]) -> Void,
                          onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void
+}
+
+public extension ChatFirebaseSource {
+    func observeMessages(path: String, limit: UInt, coverageVerified: Bool, coveredThrough: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+                         onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
+        observe(path: path, limit: limit, afterCursor: coverageVerified ? coveredThrough : nil, onValue: onValue, onError: onError)
+    }
 }
 
 struct ChatFirebaseLease: Decodable {
@@ -160,6 +169,7 @@ final class ChatFirebaseStream {
     private let message: (ChatMessage, Bool) -> Void
     private var sharedRoomEvents: Bool
     private let persist: (@MainActor (ChatDurableSyncBatch) async throws -> Void)?
+    private let messageCoverage: (() -> (Bool, UInt64?))?
     private let streamID = UUID().uuidString
     private var leaseToken = ChatSyncLease()
     private var durableRecords: [String: UInt64] = [:]
@@ -221,8 +231,10 @@ final class ChatFirebaseStream {
          connection: @escaping (Bool) -> Void, changed: @escaping (String, String?) -> Void,
          message: @escaping (ChatMessage, Bool) -> Void, sharedRoomEvents: Bool = false,
          initialChangeSequence: UInt64 = 0,
-         persist: (@MainActor (ChatDurableSyncBatch) async throws -> Void)? = nil) {
+         persist: (@MainActor (ChatDurableSyncBatch) async throws -> Void)? = nil,
+         messageCoverage: (() -> (Bool, UInt64?))? = nil) {
         self.persist = persist
+        self.messageCoverage = messageCoverage
         self.source = source; self.owner = owner; self.roomID = roomID; self.cursor = cursor
         self.active = active; self.token = token; self.lease = lease; self.sync = sync
         self.connection = connection; self.changed = changed; self.message = message
@@ -280,7 +292,9 @@ final class ChatFirebaseStream {
             if value { self.scheduleDrain() }
         }, onError: failed))
         if let roomID {
-            observations.append(source.observe(path: "chat_v1/rooms/\(roomID)/messages", limit: 30, afterCursor: nil, onValue: { [weak self] snapshot in
+            let coverage = messageCoverage?() ?? (false, nil)
+            observations.append(source.observeMessages(path: "chat_v1/rooms/\(roomID)/messages", limit: 30,
+                coverageVerified: coverage.0, coveredThrough: coverage.1, onValue: { [weak self] snapshot in
                 guard let self, self.valid(run) else { return }
                 self.retrySeconds = 1
                 for value in snapshot.values {

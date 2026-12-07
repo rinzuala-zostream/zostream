@@ -38,6 +38,48 @@ class ChatService
         return Cache::lock('chat:room:'.hash('sha256', $room), $ttl)->block($wait, $work);
     }
 
+    /** Promote restricted publication records into the existing durable push outbox.
+     * This is intentionally a trusted-server step; restricted Firebase identities
+     * never receive permission to write push_outbox directly.
+     */
+    public function promotePublicationOutbox(int $limit = 100): int
+    {
+        $promoted = 0;
+        foreach ($this->store->get('publication_outbox') ?? [] as $room => $records) {
+            if (! is_array($records)) continue;
+            foreach ($records as $messageId => $item) {
+                if ($promoted >= $limit || ! is_array($item) || ($item['status'] ?? null) !== 'pending') continue;
+                $state = $this->store->get("rooms/$room/state") ?? [];
+                $message = $this->store->get("rooms/$room/messages/$messageId") ?? [];
+                $recipients = [];
+                if (($state['room_type'] ?? null) === 'invite') {
+                    foreach ($this->store->get("rooms/$room/members") ?? [] as $uid => $member) {
+                        if (($member['active'] ?? false) && (string) $uid !== (string) ($item['sender_id'] ?? '')) $recipients[] = (string) $uid;
+                    }
+                }
+                $updates = ["publication_outbox/$room/$messageId/status" => 'queued'];
+                foreach (array_unique($recipients) as $uid) {
+                    $deliveryId = hash('sha256', "publication:$room:$messageId:$uid");
+                    $updates["push_outbox/$deliveryId"] = [
+                        'status' => 'pending', 'recipient' => $uid, 'sender' => $item['sender_id'] ?? '',
+                        'room_id' => (string) $room, 'created_at' => now()->timestamp,
+                        'body' => ($message['sender_name'] ?? 'Someone').': '.mb_substr((string) ($message['body'] ?? ''), 0, 160),
+                        'kind' => 'message', 'data' => ['key' => 'chat_activity', 'room_id' => (string) $room,
+                            'room_type' => $state['room_type'] ?? 'invite', 'notification_id' => $deliveryId,
+                            'message_id' => (string) $messageId],
+                    ];
+                }
+                $this->store->update($updates);
+                foreach ($updates as $path => $_) if (str_starts_with($path, 'push_outbox/')) {
+                    try { AppJobsDeliverChatPush::dispatch(substr($path, strlen('push_outbox/'))); } catch (Throwable $e) { report($e); }
+                }
+                $promoted++;
+            }
+        }
+
+        return $promoted;
+    }
+
     public function user(string $uid): array
     {
         abort_unless(preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $uid), 403, 'Your chat identity is unavailable.');
@@ -291,8 +333,14 @@ class ChatService
                 'notification_id' => $id], $extra)];
     }
 
-    public function send(array $actor, string $room, array $p): array
+    public function send(array $actor, string $room, array $p, ?int $sessionId = null): array
     {
+        if ((bool) config('services.chat.restricted_publication_enabled', false)) {
+            abort_unless($sessionId !== null, 401, 'Authenticated session required.');
+            $session = \App\Models\SessionTokenModel::find($sessionId);
+            abort_unless($session, 401, 'Authenticated session required.');
+            return app(ChatAtomicPublicationService::class)->publish($actor, $room, $p, $session);
+        }
         $startedAt = microtime(true);
         $workStartedAt = null;
         $stageStartedAt = null;
@@ -655,7 +703,10 @@ class ChatService
             $u = ["rooms/$room/pins/$id" => $active ?: null];
             $sharedOnly = $this->sharedOnlyRoom($roomState);
             $this->event($u, $room, $r, $cursor, 'pins', $sharedOnly ? [] : null, $roomState, ! $sharedOnly);
-            $this->store->update($u);
+            // Route pin mutations through the same durable outbox dispatcher as
+            // reactions and messages. This preserves the room lock, event
+            // cursor and notification retry semantics for restricted state.
+            $this->publish($u);
 
             return ['pinned' => $active];
         });

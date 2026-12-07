@@ -23,7 +23,7 @@ class AuthTokenMiddleware
         $accessToken = trim(substr($authHeader, 7));
         $record = SessionTokenModel::findByAccessToken($accessToken);
 
-        if (! $record) {
+        if (! $record || in_array($record->revocation_state, ['revoking', 'revoked'], true)) {
             return response()->json(['status' => 'error', 'message' => 'Invalid or revoked token'], 401);
         }
 

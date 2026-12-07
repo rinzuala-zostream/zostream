@@ -20,7 +20,7 @@ class FirebaseChatStore
 
             // The emulator harness is deliberately pinned to a demo namespace.
             // Fail closed if inherited .env/config values point anywhere else.
-            if ($emulatorHost !== '127.0.0.1:9000'
+            if (!in_array($emulatorHost, ['127.0.0.1:9000', '127.0.0.1:9005', '127.0.0.1:9006'], true)
                 || $projectId !== 'demo-zostream'
                 || $databaseHost !== 'demo-zostream-default-rtdb.firebaseio.com') {
                 throw new RuntimeException('Unsafe Firebase Emulator configuration; refusing to initialize FirebaseChatStore.');

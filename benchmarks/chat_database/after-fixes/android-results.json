@@ -1,0 +1,3033 @@
+{
+  "environment": "macOS Robolectric API28 actual production store; JVM allocations and host SQLite; not Android device performance",
+  "jvm": "17.0.19",
+  "results": [
+    {
+      "messages": 100,
+      "latency": {
+        "initialization": {
+          "samples": 7,
+          "median_ms": 2.3159580000210553,
+          "p95_ms": 1639.7882499999832,
+          "max_ms": 1639.7882499999832
+        },
+        "cold_empty_initialization": {
+          "samples": 7,
+          "median_ms": 3.3387080000247806,
+          "p95_ms": 4.242000000085682,
+          "max_ms": 4.242000000085682
+        },
+        "latest30": {
+          "samples": 25,
+          "median_ms": 3.349416999844834,
+          "p95_ms": 4.447750000050291,
+          "max_ms": 5.444707999937236
+        },
+        "older30": {
+          "samples": 25,
+          "median_ms": 2.9013330000452697,
+          "p95_ms": 6.277999999932945,
+          "max_ms": 9.239833999890834
+        },
+        "cached_range_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.17183300014585257,
+          "p95_ms": 0.2949999999254942,
+          "max_ms": 0.3017920001875609
+        },
+        "single_upsert": {
+          "samples": 15,
+          "median_ms": 0.8777920000720769,
+          "p95_ms": 5.268165999790654,
+          "max_ms": 5.268165999790654
+        },
+        "transaction30": {
+          "samples": 15,
+          "median_ms": 4.834375000093132,
+          "p95_ms": 183.62020800006576,
+          "max_ms": 183.62020800006576
+        },
+        "transaction100": {
+          "samples": 15,
+          "median_ms": 9.205417000222951,
+          "p95_ms": 16.006709000095725,
+          "max_ms": 16.006709000095725
+        },
+        "durable_batch100": {
+          "samples": 15,
+          "median_ms": 11.88308299984783,
+          "p95_ms": 25.95879100007005,
+          "max_ms": 25.95879100007005
+        },
+        "duplicate_batch_replay": {
+          "samples": 25,
+          "median_ms": 4.003583000041544,
+          "p95_ms": 8.030792000005022,
+          "max_ms": 9.423625000054017
+        },
+        "older_reaction_update": {
+          "samples": 15,
+          "median_ms": 0.7399579999037087,
+          "p95_ms": 2.059374999953434,
+          "max_ms": 2.059374999953434
+        },
+        "read_outbox_update": {
+          "samples": 25,
+          "median_ms": 0.12804100010544062,
+          "p95_ms": 0.18620900018140674,
+          "max_ms": 1.0403749998658895
+        },
+        "read_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.2368330000899732,
+          "p95_ms": 0.31504100002348423,
+          "max_ms": 0.3385410001501441
+        },
+        "unread_restore": {
+          "samples": 25,
+          "median_ms": 0.10679200012236834,
+          "p95_ms": 0.3115409999154508,
+          "max_ms": 0.33412500005215406
+        },
+        "rapid_room_switch": {
+          "samples": 50,
+          "median_ms": 0.09629100002348423,
+          "p95_ms": 0.13025000016205013,
+          "max_ms": 0.19583299988880754
+        },
+        "room_reopen": {
+          "samples": 25,
+          "median_ms": 1.1502919998019934,
+          "p95_ms": 2.9864590000361204,
+          "max_ms": 3.7668749999720603
+        },
+        "account_switch": {
+          "samples": 15,
+          "median_ms": 2.8381669998634607,
+          "p95_ms": 13.876584000186995,
+          "max_ms": 13.876584000186995
+        },
+        "close_reopen": {
+          "samples": 7,
+          "median_ms": 5.5513750000391155,
+          "p95_ms": 14.709792000008747,
+          "max_ms": 14.709792000008747
+        },
+        "post_ledger_single_upsert": {
+          "samples": 15,
+          "median_ms": 0.22283299989067018,
+          "p95_ms": 0.2956659998744726,
+          "max_ms": 0.2956659998744726
+        },
+        "post_ledger_transaction100": {
+          "samples": 5,
+          "median_ms": 4.361665999982506,
+          "p95_ms": 5.416207999922335,
+          "max_ms": 5.416207999922335
+        }
+      },
+      "import_ms": 39.629292000085115,
+      "initial_storage": {
+        "db_bytes": 98304,
+        "wal_bytes": 189552,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "100",
+            "100"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "310"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "final_storage": {
+        "db_bytes": 2420736,
+        "wal_bytes": 524288,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "200",
+            "200"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "10001",
+            "338912"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "1728"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "135",
+            "17415"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "concurrent_latency": {
+        "incoming_transaction": {
+          "samples": 100,
+          "median_ms": 25.641291999956593,
+          "p95_ms": 46.22795800003223,
+          "max_ms": 48.62220899993554
+        },
+        "pagination": {
+          "samples": 25,
+          "median_ms": 66.00599999981932,
+          "p95_ms": 81.68095800001174,
+          "max_ms": 82.90462499996647
+        },
+        "checkpoint_transaction": {
+          "samples": 25,
+          "median_ms": 66.19520800001919,
+          "p95_ms": 83.0175000000745,
+          "max_ms": 83.1029579997994
+        },
+        "queue_probe": {
+          "samples": 25,
+          "median_ms": 65.99433300015517,
+          "p95_ms": 80.45966699998826,
+          "max_ms": 83.00429199985228
+        }
+      },
+      "concurrent_workload_ms": 116.11383299995214,
+      "ledger_growth": [
+        {
+          "submitted_distinct_events": 1,
+          "ledger_entries": 2,
+          "ledger_key_cursor_bytes": 49,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.3574159999843687,
+              "p95_ms": 0.704749999800697,
+              "max_ms": 0.704749999800697
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 2.57404200010933,
+              "p95_ms": 3.078375000040978,
+              "max_ms": 3.078375000040978
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 7.354958000127226,
+              "p95_ms": 8.40762499999255,
+              "max_ms": 8.40762499999255
+            }
+          },
+          "storage": {
+            "db_bytes": 430080,
+            "wal_bytes": 61832,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "200",
+                "200"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "2",
+                "49"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1730"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "132",
+                "17028"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 100,
+          "ledger_entries": 101,
+          "ledger_key_cursor_bytes": 3210,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.34391699987463653,
+              "p95_ms": 0.47241699998266995,
+              "max_ms": 0.47241699998266995
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 2.316625000210479,
+              "p95_ms": 2.5128749997820705,
+              "max_ms": 2.5128749997820705
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 6.906625000061467,
+              "p95_ms": 8.956541999941692,
+              "max_ms": 8.956541999941692
+            }
+          },
+          "storage": {
+            "db_bytes": 434176,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "200",
+                "200"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "101",
+                "3210"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1728"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "133",
+                "17157"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 1000,
+          "ledger_entries": 1001,
+          "ledger_key_cursor_bytes": 32911,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.3292910000309348,
+              "p95_ms": 0.7117920001037419,
+              "max_ms": 0.7117920001037419
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 2.0053750001825392,
+              "p95_ms": 2.351708000060171,
+              "max_ms": 2.351708000060171
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 6.22891700011678,
+              "p95_ms": 15.908917000051588,
+              "max_ms": 15.908917000051588
+            }
+          },
+          "storage": {
+            "db_bytes": 458752,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "200",
+                "200"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "1001",
+                "32911"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1728"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "134",
+                "17286"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 10000,
+          "ledger_entries": 10001,
+          "ledger_key_cursor_bytes": 338912,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.2175419998820871,
+              "p95_ms": 0.5003750000614673,
+              "max_ms": 0.5003750000614673
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.4067079999949783,
+              "p95_ms": 1.6388749999459833,
+              "max_ms": 1.6388749999459833
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 4.317124999826774,
+              "p95_ms": 4.936167000094429,
+              "max_ms": 4.936167000094429
+            }
+          },
+          "storage": {
+            "db_bytes": 2420736,
+            "wal_bytes": 1957032,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "200",
+                "200"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10001",
+                "338912"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1728"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "135",
+                "17415"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "migration": {
+        "samples": 3,
+        "median_ms": 17.331375000067055,
+        "p95_ms": 43.47945800004527,
+        "max_ms": 43.47945800004527
+      },
+      "json_source_bytes": 77961,
+      "sampled_process_rss_peak_bytes": 617709568,
+      "body_bearing_receipts": [],
+      "sampled_import_heap_peak_bytes": 98681776,
+      "pagination_heap_before_bytes": 106781640,
+      "pagination_heap_after_bytes": 89192608,
+      "thread": "ZoChat-SQLite"
+    },
+    {
+      "messages": 1000,
+      "latency": {
+        "initialization": {
+          "samples": 7,
+          "median_ms": 1.0651660000439733,
+          "p95_ms": 2.4461659998632967,
+          "max_ms": 2.4461659998632967
+        },
+        "cold_empty_initialization": {
+          "samples": 7,
+          "median_ms": 1.759459000080824,
+          "p95_ms": 6.5565410000272095,
+          "max_ms": 6.5565410000272095
+        },
+        "latest30": {
+          "samples": 25,
+          "median_ms": 1.9224580000154674,
+          "p95_ms": 4.031874999869615,
+          "max_ms": 9.126542000100017
+        },
+        "older30": {
+          "samples": 25,
+          "median_ms": 1.744791000150144,
+          "p95_ms": 2.3925840000156313,
+          "max_ms": 20.770708000054583
+        },
+        "cached_range_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.06295799999497831,
+          "p95_ms": 0.11987500009126961,
+          "max_ms": 0.13537499983794987
+        },
+        "single_upsert": {
+          "samples": 15,
+          "median_ms": 0.20175000000745058,
+          "p95_ms": 0.8667090001981705,
+          "max_ms": 0.8667090001981705
+        },
+        "transaction30": {
+          "samples": 15,
+          "median_ms": 1.3946660000365227,
+          "p95_ms": 13.029042000183836,
+          "max_ms": 13.029042000183836
+        },
+        "transaction100": {
+          "samples": 15,
+          "median_ms": 4.428583000088111,
+          "p95_ms": 10.860583000117913,
+          "max_ms": 10.860583000117913
+        },
+        "durable_batch100": {
+          "samples": 15,
+          "median_ms": 5.92795899999328,
+          "p95_ms": 12.862416999880224,
+          "max_ms": 12.862416999880224
+        },
+        "duplicate_batch_replay": {
+          "samples": 25,
+          "median_ms": 2.0983340002130717,
+          "p95_ms": 2.450249999994412,
+          "max_ms": 7.025374999968335
+        },
+        "older_reaction_update": {
+          "samples": 15,
+          "median_ms": 0.2951660000253469,
+          "p95_ms": 1.3818330001085997,
+          "max_ms": 1.3818330001085997
+        },
+        "read_outbox_update": {
+          "samples": 25,
+          "median_ms": 0.06562499981373549,
+          "p95_ms": 0.08362499997019768,
+          "max_ms": 0.17679099994711578
+        },
+        "read_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.11233299993909895,
+          "p95_ms": 0.23270800011232495,
+          "max_ms": 0.5214999997988343
+        },
+        "unread_restore": {
+          "samples": 25,
+          "median_ms": 0.05029099993407726,
+          "p95_ms": 0.0616669999435544,
+          "max_ms": 0.0702080000191927
+        },
+        "rapid_room_switch": {
+          "samples": 50,
+          "median_ms": 0.049000000115484,
+          "p95_ms": 0.10408299998380244,
+          "max_ms": 0.12041700002737343
+        },
+        "room_reopen": {
+          "samples": 25,
+          "median_ms": 1.4397919999901205,
+          "p95_ms": 2.075791999930516,
+          "max_ms": 2.6639170001726598
+        },
+        "account_switch": {
+          "samples": 15,
+          "median_ms": 1.3938339999876916,
+          "p95_ms": 4.6315830000676215,
+          "max_ms": 4.6315830000676215
+        },
+        "close_reopen": {
+          "samples": 7,
+          "median_ms": 2.435249999864027,
+          "p95_ms": 7.307458000024781,
+          "max_ms": 7.307458000024781
+        },
+        "post_ledger_single_upsert": {
+          "samples": 15,
+          "median_ms": 0.16854199999943376,
+          "p95_ms": 0.3271249998360872,
+          "max_ms": 0.3271249998360872
+        },
+        "post_ledger_transaction100": {
+          "samples": 5,
+          "median_ms": 3.1598330000415444,
+          "p95_ms": 3.689458000008017,
+          "max_ms": 3.689458000008017
+        }
+      },
+      "import_ms": 45.05462500010617,
+      "initial_storage": {
+        "db_bytes": 1585152,
+        "wal_bytes": 1549152,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "1000",
+            "1000"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "315"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "final_storage": {
+        "db_bytes": 3825664,
+        "wal_bytes": 524288,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "1100",
+            "1100"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "10001",
+            "338912"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "1735"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "135",
+            "17415"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "concurrent_latency": {
+        "incoming_transaction": {
+          "samples": 100,
+          "median_ms": 13.285541999852285,
+          "p95_ms": 23.78925000014715,
+          "max_ms": 52.99758299998939
+        },
+        "pagination": {
+          "samples": 25,
+          "median_ms": 44.1648339999374,
+          "p95_ms": 58.780624999897555,
+          "max_ms": 60.53266700007953
+        },
+        "checkpoint_transaction": {
+          "samples": 25,
+          "median_ms": 45.34254199988209,
+          "p95_ms": 57.87250000005588,
+          "max_ms": 60.61466600000858
+        },
+        "queue_probe": {
+          "samples": 25,
+          "median_ms": 43.181749999988824,
+          "p95_ms": 57.7603329999838,
+          "max_ms": 58.85945799993351
+        }
+      },
+      "concurrent_workload_ms": 62.28687499999069,
+      "ledger_growth": [
+        {
+          "submitted_distinct_events": 1,
+          "ledger_entries": 2,
+          "ledger_key_cursor_bytes": 49,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.22124999994412065,
+              "p95_ms": 0.4147910000756383,
+              "max_ms": 0.4147910000756383
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.2753330001141876,
+              "p95_ms": 1.7783340001478791,
+              "max_ms": 1.7783340001478791
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.60570800001733,
+              "p95_ms": 4.677916000131518,
+              "max_ms": 4.677916000131518
+            }
+          },
+          "storage": {
+            "db_bytes": 1814528,
+            "wal_bytes": 37112,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "1100",
+                "1100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "2",
+                "49"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1736"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "132",
+                "17028"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 100,
+          "ledger_entries": 101,
+          "ledger_key_cursor_bytes": 3210,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.17183300014585257,
+              "p95_ms": 1.1855419999919832,
+              "max_ms": 1.1855419999919832
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.1044580000452697,
+              "p95_ms": 1.23520900006406,
+              "max_ms": 1.23520900006406
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.299165999982506,
+              "p95_ms": 5.827000000048429,
+              "max_ms": 5.827000000048429
+            }
+          },
+          "storage": {
+            "db_bytes": 1806336,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "1100",
+                "1100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "101",
+                "3210"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1735"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "133",
+                "17157"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 1000,
+          "ledger_entries": 1001,
+          "ledger_key_cursor_bytes": 32911,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.17591700004413724,
+              "p95_ms": 0.48912500008009374,
+              "max_ms": 0.48912500008009374
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 0.9953330000862479,
+              "p95_ms": 1.1370420001912862,
+              "max_ms": 1.1370420001912862
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.0999170001596212,
+              "p95_ms": 4.623333000112325,
+              "max_ms": 4.623333000112325
+            }
+          },
+          "storage": {
+            "db_bytes": 1830912,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "1100",
+                "1100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "1001",
+                "32911"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1735"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "134",
+                "17286"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 10000,
+          "ledger_entries": 10001,
+          "ledger_key_cursor_bytes": 338912,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.1834580001886934,
+              "p95_ms": 0.45754200010560453,
+              "max_ms": 0.45754200010560453
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.0513329999521375,
+              "p95_ms": 1.1989580001682043,
+              "max_ms": 1.1989580001682043
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.0265420000068843,
+              "p95_ms": 3.2106250000651926,
+              "max_ms": 3.2106250000651926
+            }
+          },
+          "storage": {
+            "db_bytes": 3821568,
+            "wal_bytes": 1985872,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "1100",
+                "1100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10001",
+                "338912"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1735"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "135",
+                "17415"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "migration": {
+        "samples": 3,
+        "median_ms": 56.52562500000931,
+        "p95_ms": 74.56791600002907,
+        "max_ms": 74.56791600002907
+      },
+      "json_source_bytes": 783405,
+      "sampled_process_rss_peak_bytes": 617709568,
+      "body_bearing_receipts": [],
+      "sampled_import_heap_peak_bytes": 327975520,
+      "pagination_heap_before_bytes": 334313000,
+      "pagination_heap_after_bytes": 341607008,
+      "thread": "ZoChat-SQLite"
+    },
+    {
+      "messages": 10000,
+      "latency": {
+        "initialization": {
+          "samples": 7,
+          "median_ms": 0.7694160002283752,
+          "p95_ms": 2.2299170000478625,
+          "max_ms": 2.2299170000478625
+        },
+        "cold_empty_initialization": {
+          "samples": 7,
+          "median_ms": 1.5225830001290888,
+          "p95_ms": 2.2458750000223517,
+          "max_ms": 2.2458750000223517
+        },
+        "latest30": {
+          "samples": 25,
+          "median_ms": 1.0307920000050217,
+          "p95_ms": 1.1385830000508577,
+          "max_ms": 1.1712500001303852
+        },
+        "older30": {
+          "samples": 25,
+          "median_ms": 1.0062080000061542,
+          "p95_ms": 1.2532089999876916,
+          "max_ms": 1.3374159999657422
+        },
+        "cached_range_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.03733299998566508,
+          "p95_ms": 0.04066699999384582,
+          "max_ms": 0.050291999941691756
+        },
+        "single_upsert": {
+          "samples": 15,
+          "median_ms": 0.18316700006835163,
+          "p95_ms": 0.41095799999311566,
+          "max_ms": 0.41095799999311566
+        },
+        "transaction30": {
+          "samples": 15,
+          "median_ms": 1.0816659999545664,
+          "p95_ms": 1.1463750000111759,
+          "max_ms": 1.1463750000111759
+        },
+        "transaction100": {
+          "samples": 15,
+          "median_ms": 3.1733750000130385,
+          "p95_ms": 3.283208000008017,
+          "max_ms": 3.283208000008017
+        },
+        "durable_batch100": {
+          "samples": 15,
+          "median_ms": 5.217083999887109,
+          "p95_ms": 9.835166999837384,
+          "max_ms": 9.835166999837384
+        },
+        "duplicate_batch_replay": {
+          "samples": 25,
+          "median_ms": 2.650124999927357,
+          "p95_ms": 3.0336249999236315,
+          "max_ms": 3.3223330001346767
+        },
+        "older_reaction_update": {
+          "samples": 15,
+          "median_ms": 0.2771659998688847,
+          "p95_ms": 0.7633750000968575,
+          "max_ms": 0.7633750000968575
+        },
+        "read_outbox_update": {
+          "samples": 25,
+          "median_ms": 0.0571670001372695,
+          "p95_ms": 0.07970899995416403,
+          "max_ms": 0.17950000008568168
+        },
+        "read_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.09399999980814755,
+          "p95_ms": 0.134667000034824,
+          "max_ms": 0.1489999999757856
+        },
+        "unread_restore": {
+          "samples": 25,
+          "median_ms": 0.03791600000113249,
+          "p95_ms": 0.049000000115484,
+          "max_ms": 0.08466599998064339
+        },
+        "rapid_room_switch": {
+          "samples": 50,
+          "median_ms": 0.04166699992492795,
+          "p95_ms": 0.05762499989941716,
+          "max_ms": 0.09591699996963143
+        },
+        "room_reopen": {
+          "samples": 25,
+          "median_ms": 0.9994579998310655,
+          "p95_ms": 2.1623339999932796,
+          "max_ms": 2.3565839999355376
+        },
+        "account_switch": {
+          "samples": 15,
+          "median_ms": 1.2679580000694841,
+          "p95_ms": 2.9225830000359565,
+          "max_ms": 2.9225830000359565
+        },
+        "close_reopen": {
+          "samples": 7,
+          "median_ms": 2.706917000003159,
+          "p95_ms": 13.804207999957725,
+          "max_ms": 13.804207999957725
+        },
+        "post_ledger_single_upsert": {
+          "samples": 15,
+          "median_ms": 0.16712499991990626,
+          "p95_ms": 0.3187919999472797,
+          "max_ms": 0.3187919999472797
+        },
+        "post_ledger_transaction100": {
+          "samples": 5,
+          "median_ms": 3.063791000051424,
+          "p95_ms": 3.094374999869615,
+          "max_ms": 3.094374999869615
+        }
+      },
+      "import_ms": 333.0076250000857,
+      "initial_storage": {
+        "db_bytes": 15495168,
+        "wal_bytes": 1726312,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "10000",
+            "10000"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "323"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "final_storage": {
+        "db_bytes": 17752064,
+        "wal_bytes": 524288,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "10100",
+            "10100"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "10001",
+            "338912"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "1741"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "135",
+            "17415"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "concurrent_latency": {
+        "incoming_transaction": {
+          "samples": 100,
+          "median_ms": 12.931749999988824,
+          "p95_ms": 22.980458999983966,
+          "max_ms": 55.243999999947846
+        },
+        "pagination": {
+          "samples": 25,
+          "median_ms": 41.7878750001546,
+          "p95_ms": 55.664957999950275,
+          "max_ms": 56.448084000032395
+        },
+        "checkpoint_transaction": {
+          "samples": 25,
+          "median_ms": 39.66858400008641,
+          "p95_ms": 54.01475000008941,
+          "max_ms": 56.723708000034094
+        },
+        "queue_probe": {
+          "samples": 25,
+          "median_ms": 39.640124999918044,
+          "p95_ms": 55.44654199993238,
+          "max_ms": 56.508292000042275
+        }
+      },
+      "concurrent_workload_ms": 57.77470900001936,
+      "ledger_growth": [
+        {
+          "submitted_distinct_events": 1,
+          "ledger_entries": 2,
+          "ledger_key_cursor_bytes": 49,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.18470899993553758,
+              "p95_ms": 0.3844169999938458,
+              "max_ms": 0.3844169999938458
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 0.9963749998714775,
+              "p95_ms": 1.3162909999955446,
+              "max_ms": 1.3162909999955446
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.203874999890104,
+              "p95_ms": 6.0342089999467134,
+              "max_ms": 6.0342089999467134
+            }
+          },
+          "storage": {
+            "db_bytes": 15716352,
+            "wal_bytes": 37112,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "10100",
+                "10100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "2",
+                "49"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1742"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "132",
+                "17028"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 100,
+          "ledger_entries": 101,
+          "ledger_key_cursor_bytes": 3210,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.168042000150308,
+              "p95_ms": 0.29333400004543364,
+              "max_ms": 0.29333400004543364
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.046875,
+              "p95_ms": 1.1494999998249114,
+              "max_ms": 1.1494999998249114
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.3509170000907034,
+              "p95_ms": 3.5593330000992864,
+              "max_ms": 3.5593330000992864
+            }
+          },
+          "storage": {
+            "db_bytes": 15708160,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "10100",
+                "10100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "101",
+                "3210"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1741"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "133",
+                "17157"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 1000,
+          "ledger_entries": 1001,
+          "ledger_key_cursor_bytes": 32911,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.1882080000359565,
+              "p95_ms": 0.47833399986848235,
+              "max_ms": 0.47833399986848235
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.07445800001733,
+              "p95_ms": 1.3003330000210553,
+              "max_ms": 1.3003330000210553
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.592875000089407,
+              "p95_ms": 37.88816599990241,
+              "max_ms": 37.88816599990241
+            }
+          },
+          "storage": {
+            "db_bytes": 15732736,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "10100",
+                "10100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "1001",
+                "32911"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1741"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "134",
+                "17286"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 10000,
+          "ledger_entries": 10001,
+          "ledger_key_cursor_bytes": 338912,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.1652500000782311,
+              "p95_ms": 0.5048330000136048,
+              "max_ms": 0.5048330000136048
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.0329579999670386,
+              "p95_ms": 1.258125000167638,
+              "max_ms": 1.258125000167638
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.034042000072077,
+              "p95_ms": 3.252333000069484,
+              "max_ms": 3.252333000069484
+            }
+          },
+          "storage": {
+            "db_bytes": 17747968,
+            "wal_bytes": 2010592,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "10100",
+                "10100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10001",
+                "338912"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1741"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "135",
+                "17415"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "migration": {
+        "samples": 3,
+        "median_ms": 432.611333000008,
+        "p95_ms": 488.53549999999814,
+        "max_ms": 488.53549999999814
+      },
+      "json_source_bytes": 7882819,
+      "sampled_process_rss_peak_bytes": 703545344,
+      "body_bearing_receipts": [],
+      "sampled_import_heap_peak_bytes": 359588152,
+      "pagination_heap_before_bytes": 120488856,
+      "pagination_heap_after_bytes": 127828888,
+      "thread": "ZoChat-SQLite"
+    },
+    {
+      "messages": 50000,
+      "latency": {
+        "initialization": {
+          "samples": 7,
+          "median_ms": 0.8976249999832362,
+          "p95_ms": 3.8407089998945594,
+          "max_ms": 3.8407089998945594
+        },
+        "cold_empty_initialization": {
+          "samples": 7,
+          "median_ms": 1.3907910000998527,
+          "p95_ms": 1.5942919999361038,
+          "max_ms": 1.5942919999361038
+        },
+        "latest30": {
+          "samples": 25,
+          "median_ms": 1.3467910001054406,
+          "p95_ms": 8.524332999950275,
+          "max_ms": 9.312625000020489
+        },
+        "older30": {
+          "samples": 25,
+          "median_ms": 2.3039589999243617,
+          "p95_ms": 4.889875000109896,
+          "max_ms": 5.370250000152737
+        },
+        "cached_range_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.039499999955296516,
+          "p95_ms": 0.04495800007134676,
+          "max_ms": 0.05195800005458295
+        },
+        "single_upsert": {
+          "samples": 15,
+          "median_ms": 0.17041700007393956,
+          "p95_ms": 0.4577920001465827,
+          "max_ms": 0.4577920001465827
+        },
+        "transaction30": {
+          "samples": 15,
+          "median_ms": 1.1627500001341105,
+          "p95_ms": 11.035291999811307,
+          "max_ms": 11.035291999811307
+        },
+        "transaction100": {
+          "samples": 15,
+          "median_ms": 3.3490420000161976,
+          "p95_ms": 4.034625000087544,
+          "max_ms": 4.034625000087544
+        },
+        "durable_batch100": {
+          "samples": 15,
+          "median_ms": 5.868874999927357,
+          "p95_ms": 7.120957999955863,
+          "max_ms": 7.120957999955863
+        },
+        "duplicate_batch_replay": {
+          "samples": 25,
+          "median_ms": 2.1269169999286532,
+          "p95_ms": 2.629875000100583,
+          "max_ms": 5.909250000026077
+        },
+        "older_reaction_update": {
+          "samples": 15,
+          "median_ms": 0.2600000000093132,
+          "p95_ms": 0.6023750000167638,
+          "max_ms": 0.6023750000167638
+        },
+        "read_outbox_update": {
+          "samples": 25,
+          "median_ms": 0.06012500007636845,
+          "p95_ms": 0.13833400001749396,
+          "max_ms": 0.16100000008009374
+        },
+        "read_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.10145900002680719,
+          "p95_ms": 0.16829199995845556,
+          "max_ms": 0.4392089999746531
+        },
+        "unread_restore": {
+          "samples": 25,
+          "median_ms": 0.04808399989269674,
+          "p95_ms": 0.060624999925494194,
+          "max_ms": 0.09745800006203353
+        },
+        "rapid_room_switch": {
+          "samples": 50,
+          "median_ms": 0.05070899985730648,
+          "p95_ms": 0.06433299998752773,
+          "max_ms": 0.10454099997878075
+        },
+        "room_reopen": {
+          "samples": 25,
+          "median_ms": 0.9624590000603348,
+          "p95_ms": 1.040290999924764,
+          "max_ms": 1.0502500000875443
+        },
+        "account_switch": {
+          "samples": 15,
+          "median_ms": 0.9983749999664724,
+          "p95_ms": 3.3389159999787807,
+          "max_ms": 3.3389159999787807
+        },
+        "close_reopen": {
+          "samples": 7,
+          "median_ms": 1.8379999999888241,
+          "p95_ms": 226.01091700000688,
+          "max_ms": 226.01091700000688
+        },
+        "post_ledger_single_upsert": {
+          "samples": 15,
+          "median_ms": 0.18158299988135695,
+          "p95_ms": 0.28866700013168156,
+          "max_ms": 0.28866700013168156
+        },
+        "post_ledger_transaction100": {
+          "samples": 5,
+          "median_ms": 3.090707999886945,
+          "p95_ms": 3.1513339998200536,
+          "max_ms": 3.1513339998200536
+        }
+      },
+      "import_ms": 1560.014332999941,
+      "initial_storage": {
+        "db_bytes": 77778944,
+        "wal_bytes": 1771632,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "50000",
+            "50000"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "324"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "final_storage": {
+        "db_bytes": 80027648,
+        "wal_bytes": 524288,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "50100",
+            "50100"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "10001",
+            "338912"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "1742"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "135",
+            "17415"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "concurrent_latency": {
+        "incoming_transaction": {
+          "samples": 100,
+          "median_ms": 12.542416000040248,
+          "p95_ms": 22.980874999891967,
+          "max_ms": 62.754750000080094
+        },
+        "pagination": {
+          "samples": 25,
+          "median_ms": 42.58029199996963,
+          "p95_ms": 59.60716599994339,
+          "max_ms": 60.76350000011735
+        },
+        "checkpoint_transaction": {
+          "samples": 25,
+          "median_ms": 41.53804100002162,
+          "p95_ms": 59.67695800005458,
+          "max_ms": 59.734667000127956
+        },
+        "queue_probe": {
+          "samples": 25,
+          "median_ms": 42.601332999998704,
+          "p95_ms": 59.67466700007208,
+          "max_ms": 59.67691699997522
+        }
+      },
+      "concurrent_workload_ms": 63.320875000208616,
+      "ledger_growth": [
+        {
+          "submitted_distinct_events": 1,
+          "ledger_entries": 2,
+          "ledger_key_cursor_bytes": 49,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.3054589999374002,
+              "p95_ms": 0.7205829999875277,
+              "max_ms": 0.7205829999875277
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.0740839999634773,
+              "p95_ms": 1.443665999919176,
+              "max_ms": 1.443665999919176
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.1760839999187738,
+              "p95_ms": 3.655250000068918,
+              "max_ms": 3.655250000068918
+            }
+          },
+          "storage": {
+            "db_bytes": 78004224,
+            "wal_bytes": 41232,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "50100",
+                "50100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "2",
+                "49"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1742"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "132",
+                "17028"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 100,
+          "ledger_entries": 101,
+          "ledger_key_cursor_bytes": 3210,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.27495899982750416,
+              "p95_ms": 0.7263340000063181,
+              "max_ms": 0.7263340000063181
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.069916999898851,
+              "p95_ms": 1.5993749999906868,
+              "max_ms": 1.5993749999906868
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.2179169999435544,
+              "p95_ms": 4.395999999949709,
+              "max_ms": 4.395999999949709
+            }
+          },
+          "storage": {
+            "db_bytes": 77987840,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "50100",
+                "50100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "101",
+                "3210"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1742"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "133",
+                "17157"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 1000,
+          "ledger_entries": 1001,
+          "ledger_key_cursor_bytes": 32911,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.17299999995157123,
+              "p95_ms": 0.40958300000056624,
+              "max_ms": 0.40958300000056624
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 0.9997090001124889,
+              "p95_ms": 1.304915999993682,
+              "max_ms": 1.304915999993682
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.3134580000769347,
+              "p95_ms": 9.616791999898851,
+              "max_ms": 9.616791999898851
+            }
+          },
+          "storage": {
+            "db_bytes": 78012416,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "50100",
+                "50100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "1001",
+                "32911"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1742"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "134",
+                "17286"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 10000,
+          "ledger_entries": 10001,
+          "ledger_key_cursor_bytes": 338912,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.18120799981988966,
+              "p95_ms": 0.49866600008681417,
+              "max_ms": 0.49866600008681417
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.116791000124067,
+              "p95_ms": 1.2302920001093298,
+              "max_ms": 1.2302920001093298
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.194041999988258,
+              "p95_ms": 3.540207999991253,
+              "max_ms": 3.540207999991253
+            }
+          },
+          "storage": {
+            "db_bytes": 80023552,
+            "wal_bytes": 2006472,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "50100",
+                "50100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10001",
+                "338912"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1742"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "135",
+                "17415"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "migration": {
+        "samples": 3,
+        "median_ms": 2251.847999999998,
+        "p95_ms": 2338.80700000003,
+        "max_ms": 2338.80700000003
+      },
+      "json_source_bytes": 39635761,
+      "sampled_process_rss_peak_bytes": 1053851648,
+      "body_bearing_receipts": [],
+      "sampled_import_heap_peak_bytes": 431703552,
+      "pagination_heap_before_bytes": 423131968,
+      "pagination_heap_after_bytes": 431520576,
+      "thread": "ZoChat-SQLite"
+    },
+    {
+      "messages": 100000,
+      "latency": {
+        "initialization": {
+          "samples": 7,
+          "median_ms": 0.9137909999117255,
+          "p95_ms": 3.008792000124231,
+          "max_ms": 3.008792000124231
+        },
+        "cold_empty_initialization": {
+          "samples": 7,
+          "median_ms": 1.461957999970764,
+          "p95_ms": 1.5834170000161976,
+          "max_ms": 1.5834170000161976
+        },
+        "latest30": {
+          "samples": 25,
+          "median_ms": 2.0407079998403788,
+          "p95_ms": 3.24129099980928,
+          "max_ms": 3.708875000011176
+        },
+        "older30": {
+          "samples": 25,
+          "median_ms": 1.6889590001665056,
+          "p95_ms": 2.4573749999981374,
+          "max_ms": 2.5428329999558628
+        },
+        "cached_range_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.03529200004413724,
+          "p95_ms": 0.040917000034824014,
+          "max_ms": 0.04150000005029142
+        },
+        "single_upsert": {
+          "samples": 15,
+          "median_ms": 0.16237499983981252,
+          "p95_ms": 0.4414579998701811,
+          "max_ms": 0.4414579998701811
+        },
+        "transaction30": {
+          "samples": 15,
+          "median_ms": 1.0178749999031425,
+          "p95_ms": 1.2305409999098629,
+          "max_ms": 1.2305409999098629
+        },
+        "transaction100": {
+          "samples": 15,
+          "median_ms": 3.2054169999901205,
+          "p95_ms": 3.3147919999901205,
+          "max_ms": 3.3147919999901205
+        },
+        "durable_batch100": {
+          "samples": 15,
+          "median_ms": 5.178709000116214,
+          "p95_ms": 5.754249999998137,
+          "max_ms": 5.754249999998137
+        },
+        "duplicate_batch_replay": {
+          "samples": 25,
+          "median_ms": 2.031167000066489,
+          "p95_ms": 2.4244580001104623,
+          "max_ms": 9.717875000089407
+        },
+        "older_reaction_update": {
+          "samples": 15,
+          "median_ms": 0.2735409999731928,
+          "p95_ms": 0.5259579999838024,
+          "max_ms": 0.5259579999838024
+        },
+        "read_outbox_update": {
+          "samples": 25,
+          "median_ms": 0.05562499980442226,
+          "p95_ms": 0.07524999999441206,
+          "max_ms": 0.1930829999037087
+        },
+        "read_checkpoint": {
+          "samples": 25,
+          "median_ms": 0.09699999983422458,
+          "p95_ms": 0.12641699984669685,
+          "max_ms": 0.13612499996088445
+        },
+        "unread_restore": {
+          "samples": 25,
+          "median_ms": 0.04233399988152087,
+          "p95_ms": 0.04395899991504848,
+          "max_ms": 0.048291000071913004
+        },
+        "rapid_room_switch": {
+          "samples": 50,
+          "median_ms": 0.05079200002364814,
+          "p95_ms": 0.07916700001806021,
+          "max_ms": 0.10187500016763806
+        },
+        "room_reopen": {
+          "samples": 25,
+          "median_ms": 1.2523749999236315,
+          "p95_ms": 2.9508750000968575,
+          "max_ms": 3.6099580000154674
+        },
+        "account_switch": {
+          "samples": 15,
+          "median_ms": 1.671208000043407,
+          "p95_ms": 5.343250000150874,
+          "max_ms": 5.343250000150874
+        },
+        "close_reopen": {
+          "samples": 7,
+          "median_ms": 3.4860829999670386,
+          "p95_ms": 87.16929200012237,
+          "max_ms": 87.16929200012237
+        },
+        "post_ledger_single_upsert": {
+          "samples": 15,
+          "median_ms": 0.18487500003539026,
+          "p95_ms": 0.32595800003036857,
+          "max_ms": 0.32595800003036857
+        },
+        "post_ledger_transaction100": {
+          "samples": 5,
+          "median_ms": 3.4596659999806434,
+          "p95_ms": 15.571250000037253,
+          "max_ms": 15.571250000037253
+        }
+      },
+      "import_ms": 3140.0555000000168,
+      "initial_storage": {
+        "db_bytes": 156573696,
+        "wal_bytes": 1800472,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "100000",
+            "100000"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "329"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "0",
+            "0"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "final_storage": {
+        "db_bytes": 158883840,
+        "wal_bytes": 5067632,
+        "shm_bytes": 32768,
+        "rows": [
+          [
+            "100100",
+            "100100"
+          ]
+        ],
+        "mutation_ledger_rows_bytes": [
+          [
+            "11001",
+            "353698"
+          ]
+        ],
+        "checkpoint_payload_bytes": [
+          [
+            "1747"
+          ]
+        ],
+        "receipt_rows_bytes": [
+          [
+            "156",
+            "20124"
+          ]
+        ],
+        "plans": {
+          "latest": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+            ]
+          ],
+          "older": [
+            [
+              "5",
+              "0",
+              "0",
+              "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+            ]
+          ]
+        }
+      },
+      "concurrent_latency": {
+        "incoming_transaction": {
+          "samples": 100,
+          "median_ms": 12.624749999959022,
+          "p95_ms": 22.772917000111192,
+          "max_ms": 81.63445900008082
+        },
+        "pagination": {
+          "samples": 25,
+          "median_ms": 52.807166000129655,
+          "p95_ms": 77.84362500021234,
+          "max_ms": 80.61549999983981
+        },
+        "checkpoint_transaction": {
+          "samples": 25,
+          "median_ms": 52.85700000007637,
+          "p95_ms": 76.22587500000373,
+          "max_ms": 77.90145900007337
+        },
+        "queue_probe": {
+          "samples": 25,
+          "median_ms": 56.03508300008252,
+          "p95_ms": 77.84695800021291,
+          "max_ms": 77.90833400003612
+        }
+      },
+      "concurrent_workload_ms": 82.26254200004041,
+      "ledger_growth": [
+        {
+          "submitted_distinct_events": 1,
+          "ledger_entries": 2,
+          "ledger_key_cursor_bytes": 49,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.19216699991375208,
+              "p95_ms": 0.5084580001421273,
+              "max_ms": 0.5084580001421273
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.0015000000130385,
+              "p95_ms": 1.2519580000080168,
+              "max_ms": 1.2519580000080168
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.1272499999031425,
+              "p95_ms": 3.878541999962181,
+              "max_ms": 3.878541999962181
+            }
+          },
+          "storage": {
+            "db_bytes": 156803072,
+            "wal_bytes": 41232,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "2",
+                "49"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1748"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "132",
+                "17028"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 100,
+          "ledger_entries": 101,
+          "ledger_key_cursor_bytes": 3210,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.15299999993294477,
+              "p95_ms": 0.3162500001490116,
+              "max_ms": 0.3162500001490116
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.007499999832362,
+              "p95_ms": 1.0956669999286532,
+              "max_ms": 1.0956669999286532
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.0952079999260604,
+              "p95_ms": 3.429083999944851,
+              "max_ms": 3.429083999944851
+            }
+          },
+          "storage": {
+            "db_bytes": 156798976,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "101",
+                "3210"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "133",
+                "17157"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 1000,
+          "ledger_entries": 1001,
+          "ledger_key_cursor_bytes": 32911,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.17491699988022447,
+              "p95_ms": 0.3917499999515712,
+              "max_ms": 0.3917499999515712
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.0132499998435378,
+              "p95_ms": 1.0932920000050217,
+              "max_ms": 1.0932920000050217
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.1199170001782477,
+              "p95_ms": 3.696916999993846,
+              "max_ms": 3.696916999993846
+            }
+          },
+          "storage": {
+            "db_bytes": 156823552,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "1001",
+                "32911"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "134",
+                "17286"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "submitted_distinct_events": 10000,
+          "ledger_entries": 10001,
+          "ledger_key_cursor_bytes": 338912,
+          "write_latencies": {
+            "single": {
+              "samples": 15,
+              "median_ms": 0.17133399983868003,
+              "p95_ms": 0.43516700016334653,
+              "max_ms": 0.43516700016334653
+            },
+            "thirty": {
+              "samples": 15,
+              "median_ms": 1.136125000193715,
+              "p95_ms": 2.039290999993682,
+              "max_ms": 2.039290999993682
+            },
+            "hundred": {
+              "samples": 15,
+              "median_ms": 3.431083000032231,
+              "p95_ms": 4.064583000028506,
+              "max_ms": 4.064583000028506
+            }
+          },
+          "storage": {
+            "db_bytes": 158863360,
+            "wal_bytes": 2039432,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10001",
+                "338912"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "135",
+                "17415"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "migration": {
+        "samples": 3,
+        "median_ms": 4459.847209000029,
+        "p95_ms": 5334.32520800014,
+        "max_ms": 5334.32520800014
+      },
+      "json_source_bytes": 79326939,
+      "sampled_process_rss_peak_bytes": 1144799232,
+      "body_bearing_receipts": [
+        {
+          "canonical_created_events": 1,
+          "repetitions": 7,
+          "latency": {
+            "samples": 7,
+            "median_ms": 0.2634159999433905,
+            "p95_ms": 0.6628330000676215,
+            "max_ms": 0.6628330000676215
+          },
+          "before": {
+            "db_bytes": 158867456,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10001",
+                "338912"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "135",
+                "17415"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          },
+          "after": {
+            "db_bytes": 158867456,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10002",
+                "338923"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "142",
+                "18318"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "canonical_created_events": 100,
+          "repetitions": 7,
+          "latency": {
+            "samples": 7,
+            "median_ms": 9.53858399996534,
+            "p95_ms": 11.266708000097424,
+            "max_ms": 11.266708000097424
+          },
+          "before": {
+            "db_bytes": 158867456,
+            "wal_bytes": 524288,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10002",
+                "338923"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "142",
+                "18318"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          },
+          "after": {
+            "db_bytes": 158892032,
+            "wal_bytes": 572712,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10101",
+                "340196"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "149",
+                "19221"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "canonical_created_events": 1000,
+          "repetitions": 7,
+          "latency": {
+            "samples": 7,
+            "median_ms": 93.546875,
+            "p95_ms": 103.03283299994655,
+            "max_ms": 103.03283299994655
+          },
+          "before": {
+            "db_bytes": 158892032,
+            "wal_bytes": 572712,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "10101",
+                "340196"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "149",
+                "19221"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          },
+          "after": {
+            "db_bytes": 158883840,
+            "wal_bytes": 5067632,
+            "shm_bytes": 32768,
+            "rows": [
+              [
+                "100100",
+                "100100"
+              ]
+            ],
+            "mutation_ledger_rows_bytes": [
+              [
+                "11001",
+                "353698"
+              ]
+            ],
+            "checkpoint_payload_bytes": [
+              [
+                "1747"
+              ]
+            ],
+            "receipt_rows_bytes": [
+              [
+                "156",
+                "20124"
+              ]
+            ],
+            "plans": {
+              "latest": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_sort (account=? AND room_key=?)"
+                ]
+              ],
+              "older": [
+                [
+                  "5",
+                  "0",
+                  "0",
+                  "SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account=? AND room_key=? AND message_num<?)"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "sampled_import_heap_peak_bytes": 776586024,
+      "pagination_heap_before_bytes": 459920696,
+      "pagination_heap_after_bytes": 466212152,
+      "thread": "ZoChat-SQLite"
+    }
+  ]
+}

@@ -18,15 +18,18 @@ with tempfile.TemporaryDirectory(prefix='zo-benchmark-build-') as tmp:
     (s/'Model.swift').write_text('import Foundation\nimport Combine\nimport ZoAnalytics\n'+chat[chat.index('// Older chat endpoints'):chat.index('struct ChatUnreadBadge: View')]+chat[start:chat.index('private struct ChatMessageAppearance:',start)])
     if benchmark_source != 'Bench.swift':
         (s/'Trace.swift').write_text((repo/'benchmarks/chat_database/Trace.swift').read_text())
-    if benchmark_source in ['ExtraBench.swift','DirectBench.swift']:
+    if benchmark_source in ['ExtraBench.swift','DirectBench.swift','ScaleBench.swift']:
         (s/'Helpers.swift').write_text((repo/'benchmarks/chat_database/Bench.swift').read_text().split('@main')[0])
     for f in [app/'Zo Stream/Pages/ChatDiskStore.swift',app/'Zo Stream/Api/ParentalModeStore.swift',repo/'benchmarks/chat_database'/benchmark_source]:
         content=f.read_text()
-        if f.name=='ChatDiskStore.swift' and benchmark_source!='Bench.swift':
+        if f.name=='ChatDiskStore.swift' and benchmark_source!='Bench.swift' and benchmark_source!='ScaleBench.swift':
             content=content.replace('func exec(_ sql: String, _ values: [String?] = []) throws {','func exec(_ sql: String, _ values: [String?] = []) throws {\n            let measurementStart=ProcessInfo.processInfo.systemUptime*1000; defer { DBTrace.sql(sql, measurementStart) }')
         (s/f.name).write_text(content)
     simulator=os.environ.get('ZO_IOS_SIMULATOR_UDID')
-    output=repo/'benchmarks/chat_database'/({'ExtraBench.swift':'ios-simulator-extra-results.json'}.get(benchmark_source,'ios-simulator-results.json') if simulator else {'RequestBench.swift':'ios-request-results.json','ExtraBench.swift':'ios-extra-results.json','DirectBench.swift':'ios-direct-results.json'}.get(benchmark_source,'ios-results.json'))
+    output=repo/'benchmarks/chat_database'/({'ExtraBench.swift':'ios-simulator-extra-results.json'}.get(benchmark_source,'ios-simulator-results.json') if simulator else {'RequestBench.swift':'ios-request-results.json','ExtraBench.swift':'ios-extra-results.json','DirectBench.swift':'ios-direct-results.json','MigrationBench.swift':'ios-migration-memory.json','ScaleBench.swift':'ios-ledger-scaling.json'}.get(benchmark_source,'ios-results.json'))
+    if os.environ.get('ZO_BENCH_OUTPUT_DIR'):
+        output=Path(os.environ['ZO_BENCH_OUTPUT_DIR'])/output.name
+        output.parent.mkdir(parents=True,exist_ok=True)
     if simulator:
         sdk=subprocess.check_output(['xcrun','--sdk','iphonesimulator','--show-sdk-path'],text=True).strip()
         flags=['-swift-version','5','-D','DEBUG','-g','-Onone','-sdk',sdk,'-target','arm64-apple-ios18.0-simulator','-module-cache-path','/private/tmp/zo-db-simulator-modules']

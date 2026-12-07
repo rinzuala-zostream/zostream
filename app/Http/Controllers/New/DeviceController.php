@@ -7,13 +7,23 @@ use Illuminate\Http\Request;
 use App\Models\New\Devices;
 use App\Models\New\ActiveStream;
 use App\Models\UserModel;
+use App\Models\SessionTokenModel;
+use App\Services\Chat\ChatSessionRevocationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\Schema;
 
 class DeviceController extends Controller
 {
+    public function __construct(private ?ChatSessionRevocationService $chatRevocations = null) {}
+
+    private function chatRevocationService(): ChatSessionRevocationService
+    {
+        return $this->chatRevocations ??= app(ChatSessionRevocationService::class);
+    }
+
     private const DEVICE_TYPES = ['mobile', 'browser', 'tv', 'desktop'];
     private const DESKTOP_PLATFORMS = ['macos', 'windows'];
     // List all devices with pagination
@@ -117,7 +127,8 @@ class DeviceController extends Controller
             $query->where('device_token', $request->device_token);
         }
 
-        $deviceIds = (clone $query)->pluck('id');
+        $devices = (clone $query)->get();
+        $deviceIds = $devices->pluck('id');
         $deletedCount = $deviceIds->count();
 
         if ($deletedCount === 0) {
@@ -125,6 +136,15 @@ class DeviceController extends Controller
                 'status' => 'error',
                 'message' => 'No devices found for the given filters'
             ], 404);
+        }
+
+        foreach ($devices as $device) {
+            $this->chatRevocationService()->revokeDevice($device);
+        }
+        if (Schema::hasTable('session_tokens') && SessionTokenModel::whereIn('device_id', $devices->pluck('device_token')->filter())
+            ->whereIn('user_id', $devices->pluck('user_id')->unique())
+            ->exists()) {
+            abort(503, 'Device revocation is pending; devices were not deleted.');
         }
 
         DB::transaction(function () use ($query, $deviceIds) {
@@ -204,6 +224,11 @@ class DeviceController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Device not found'], 404);
         }
 
+        $this->chatRevocationService()->revokeDevice($device);
+        if (Schema::hasTable('session_tokens') && SessionTokenModel::where('device_id', $device->device_token)
+            ->where('user_id', $device->user_id)->exists()) {
+            abort(503, 'Device revocation is pending; device was not deleted.');
+        }
         $device->delete();
 
         return response()->json(['status' => 'success', 'message' => 'Device deleted successfully']);

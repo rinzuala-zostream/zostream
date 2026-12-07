@@ -17,11 +17,14 @@ class SessionTokenModel extends Model
         'refresh_expires_at',
         'device_name',
         'device_id',
+        'revocation_state',
+        'revoked_at',
     ];
 
     protected $casts = [
         'access_expires_at' => 'datetime',
         'refresh_expires_at' => 'datetime',
+        'revoked_at' => 'datetime',
     ];
 
     public static function digest(string $token): string

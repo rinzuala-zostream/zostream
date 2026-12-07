@@ -1,0 +1,422 @@
+{
+  "namespace": "demo-zostream-default-rtdb",
+  "host": "127.0.0.1:9004",
+  "rules_sha256": "e7f61bcf7cef94a8f82ea5ffc4bebced9ba23235ae41d80723d710f281d7d38e",
+  "cases": [
+    {
+      "case": "proposed_sibling_snapshot_probe",
+      "complete_status": 200,
+      "incomplete_status": 401
+    },
+    {
+      "case": "complete_atomic_publication",
+      "status": 200,
+      "paths": 13
+    },
+    {
+      "case": "missing_unread_index",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_message",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_idempotency_mapping",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_request_digest_commit",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_unread_event",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_change_event",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_outbox",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_publication_control",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_publication_sequence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_latest_watermark",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_sync_watermark",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_unread_sequence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "missing_change_sequence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_sequence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_unread_event_sequence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_change_event_sequence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "sync_watermark_regression",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "latest_watermark_regression",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "stale_expected_version",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "stale_fence",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_message_identity",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_event_identity",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_request_digest",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "incorrect_event_key_padding",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_message_modification",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_message_deletion",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_event_modification",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_event_deletion",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "replace_message_collection",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "membership_restoration",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "unauthorized_block_removal",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "self_unblock_and_publish",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "unexpected_room_path",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "unexpected_message_field",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "new_message_priority",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "publisher_cannot_modify_allocator",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "extra_unrelated_message",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "extra_unrelated_outbox",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "extra_unrelated_request_commit",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_index_deletion",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "extra_unrelated_index",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_unread_event_deletion",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "historical_change_event_modification",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "existing_request_mapping_deletion",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "existing_outbox_deletion",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "existing_outbox_modification",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "truly_unauthenticated_publication",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "wrong_actor",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "wrong_session",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "wrong_operation_scope",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "wrong_worker",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "ordinary_authenticated_client",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "coordinator_cannot_publish",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "allocator_cannot_publish",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "unauthenticated_capability_absent",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "unrelated_public_qr_mutation",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "removed_member",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "deleted_membership",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "cannot_send",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "member_banned",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "banned_user",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "blocked_user",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "closed_room",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "room_send_disabled",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "expired_private",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "session_revoked",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "session_expired",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "capability_revoked",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "watch_together_expiry_exception",
+      "status": 200
+    },
+    {
+      "case": "watch_exception_does_not_bypass_session",
+      "status": 401,
+      "atomic_state_unchanged": true
+    },
+    {
+      "case": "cross_room_atomic_write",
+      "status": 401,
+      "both_rooms_unchanged": true
+    },
+    {
+      "case": "concurrent_lease_acquisition",
+      "statuses": [
+        412,
+        200
+      ],
+      "winner_count": 1
+    },
+    {
+      "case": "expired_same_fence_renewal",
+      "status": 401,
+      "lease_unchanged": true
+    },
+    {
+      "case": "expiry_takeover_and_stale_owner",
+      "expired_rejected": true,
+      "stale_owner_rejected": true,
+      "new_fence": 22
+    },
+    {
+      "case": "lease_renewal",
+      "same_fence": true,
+      "publish_after_original_expiry": true
+    },
+    {
+      "case": "competing_publications_and_retry",
+      "initial_statuses": [
+        200,
+        401
+      ],
+      "final_unread_sequence": 2,
+      "final_change_sequence": 2
+    },
+    {
+      "case": "concurrent_duplicates_and_conflicting_request",
+      "statuses": [
+        401,
+        200
+      ],
+      "conflict_status": 401,
+      "one_message_and_event": true
+    },
+    {
+      "case": "canonical_latest30_listener_compatibility",
+      "read_status": 200,
+      "limit": 30,
+      "afterCursor": null,
+      "client_write_status": 401
+    }
+  ],
+  "case_count": 80,
+  "all_passed": true
+}

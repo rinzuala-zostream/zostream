@@ -1,12 +1,12 @@
 # Zo Stream Chat — SQLite Performance and Storage Benchmark
 
-Measured 2026-12-04. Synthetic data only. Production behavior and source are preserved. No Firebase, backend, feature gate, listener boundary, deletion policy, deployment, commit or push changes.
+Measured 2026-12-04; report finalized 2026-12-05. Synthetic data only. Production behavior and source are preserved. No Firebase, backend, feature gate, listener boundary, deletion policy, deployment, commit or push changes.
 
 ## Environment and reproducibility
 
-macOS 27.2.1 (26B131), arm64, 8 CPU cores, 8 GiB host RAM; Swift 6.4.2 DEBUG macOS executable using system SQLite and the real application `ChatDiskStore` actor, real extracted `ChatViewModel`/`ChatUnreadStore`, and the local ZoAnalytics SDK. Android uses OpenJDK 17.0.19, Gradle 8.13, Robolectric API 28, and the actual production store through its dedicated database executor. Android SQLite plans identify the Robolectric host SQLite engine; these are not Android hardware results. Both stores used real disposable on-disk databases, WAL and SHM files. No physical-device measurements were performed. `simctl list devices booted` succeeded outside the sandbox and showed no booted iOS simulator (installed runtime headings 26.0/26.5); the selected iPhone 17 Pro / iOS 26.5 simulator was subsequently booted for the additional simulator measurements below. Physical-device benchmarks remain outstanding.
+macOS 27.2.1 (26B131), arm64, 8 CPU cores, 8 GiB host RAM; Swift 6.4.2 DEBUG macOS executable using system SQLite and the real application `ChatDiskStore` actor, real extracted `ChatViewModel`/`ChatUnreadStore`, and the local ZoAnalytics SDK. Android uses OpenJDK 17.0.19, Gradle 8.13, Robolectric API 28, and the actual production store through its dedicated database executor. Android SQLite plans identify the Robolectric host SQLite engine; these are not Android hardware results. Both stores used real disposable on-disk databases, WAL and SHM files on host temporary/internal storage; this does not benchmark the external repository volume as database storage. No physical-device measurements were performed. `simctl list devices booted` succeeded outside the sandbox and showed no booted iOS simulator (installed runtime headings 26.0/26.5); the selected iPhone 17 Pro / iOS 26.5 simulator was subsequently booted for the additional simulator measurements below. Physical-device benchmarks remain outstanding.
 
-Artifacts and scripts live in [`benchmarks/chat_database`](benchmarks/chat_database/). Android test sources are `ZoStreamNew/app/src/test/java/com/buannel/studio/pvt/ltd/zostream/chat/ChatDatabaseBenchmarkTest.kt` and `ChatRequestBenchmarkTest.kt`. No production source changes remain from this task. The request-count runner temporarily adds AtomicLong observers around existing Android transaction boundaries, builds the measurement binary, and restores the exact original bytes in `finally`; it refuses to overwrite concurrent edits. Swift transaction observers are injected only into a disposable copied source file. Timing runs use the unmodified store.
+Artifacts and scripts live in [`benchmarks/chat_database`](benchmarks/chat_database/). Android test sources are `ZoStreamNew/app/src/test/java/com/buannel/studio/pvt/ltd/zostream/chat/ChatDatabaseBenchmarkTest.kt` and `ChatRequestBenchmarkTest.kt`. No production source changes remain from this task. The request-count runner temporarily adds AtomicLong observers around existing Android transaction boundaries, builds the measurement binary, and restores the exact original bytes in `finally`; it refuses to overwrite concurrent edits. Swift transaction observers are injected only into a disposable copied source file. Primary timing runs use the unmodified store. Simulator runs compile the actual SDK/store/model sources with swiftc for arm64 iOS 18 Simulator and execute through simctl on iOS 26.5. Report JSON is staged in /private/tmp to avoid simulator external-volume access prompts, then copied into the workspace; the first external-volume output attempt was stopped and discarded after sampling showed it blocked in Foundation file opening, outside SQL.
 
 ```sh
 # From this repository; override ZO_ANDROID_APP / ZO_IOS_APP if necessary.
@@ -17,10 +17,12 @@ python3 benchmarks/chat_database/run_ios.py
 ZO_BENCH_SOURCE=ExtraBench.swift python3 benchmarks/chat_database/run_ios.py
 ZO_BENCH_SOURCE=RequestBench.swift python3 benchmarks/chat_database/run_ios.py
 ZO_BENCH_SOURCE=DirectBench.swift python3 benchmarks/chat_database/run_ios.py
+ZO_IOS_SIMULATOR_UDID=<booted-device-udid> python3 benchmarks/chat_database/run_ios.py
+ZO_IOS_SIMULATOR_UDID=<same-device-udid> ZO_BENCH_SOURCE=ExtraBench.swift python3 benchmarks/chat_database/run_ios.py
 python3 benchmarks/chat_database/render_report.py
 ```
 
-`ExtraBench` reopens the temporary database directory recorded by the preceding iOS run; run it once per fresh primary run for comparable ledger cardinalities. iOS benchmark databases and original JSON fixtures are retained in temporary directories; Android files use the disposable Robolectric application sandbox. Android uses a benchmark-only 3 GiB heap; the initial default-heap run exhausted JVM heap constructing a 50k-message legacy JSON fixture. That failed run is not included in the latency tables. Gradle coroutine debug thread-name suffixes are accepted by a prefix assertion. Unsupported synthetic event names were corrected to the actual supported `room_state_invalidated` kind before successful measurements.
+`ExtraBench` reopens the temporary database directory recorded by the preceding iOS run; run it once per fresh primary run for comparable ledger cardinalities. iOS benchmark databases and original JSON fixtures use temporary directories which may be cleared between sessions; Android files use the disposable Robolectric application sandbox. Android uses a benchmark-only 3 GiB heap; the initial default-heap run exhausted JVM heap constructing a 50k-message legacy JSON fixture. That failed run is not included in the latency tables.
 
 ## Method
 
@@ -32,7 +34,7 @@ Cached range lookup is measured as restoration of the checkpoint containing veri
 
 ## Android / Robolectric latency
 
-Cells are **median / p95 / max milliseconds**. Repeated measurements are summarized in the checked-in JSON artifacts; each summary includes its repetition count.
+Cells are **median / p95 / max milliseconds**. Repeated measurements are summarized in the saved JSON artifacts; each summary includes its repetition count.
 
 | Operation | 100 | 1,000 | 10,000 | 50,000 | 100,000 |
 | --- | --- | --- | --- | --- | --- |
@@ -77,11 +79,11 @@ Files are sampled after import while the production connection is open. WAL page
 | 50000 | 1430.56 | 642.06 | 619.30 | 625.30 |
 | 100000 | 2158.67 | 1429.82 | 624.56 | 147.52 |
 
-iOS uses `getrusage.ru_maxrss`: a cumulative process high water, including JSON fixture construction/migration, prior datasets, allocator retention and SQLite. Its pagination columns are **RSS high water** before/after, not current live pagination allocation. Android RSS is sampled using host `ps` roughly every 100 ms; short spikes can be missed. Android import/pagination columns use JVM used-heap samples, include unreclaimed garbage, and are not native/process memory. These numbers cannot establish application/device working-set requirements.
+iOS uses `getrusage.ru_maxrss`: a cumulative process high water, including JSON fixture construction/migration, prior datasets, allocator retention and SQLite. Its pagination columns are **RSS high water** before/after, not current live pagination allocation. Android RSS is sampled using host `ps` roughly every 100 ms; short spikes can be missed. Android import/pagination columns use JVM used-heap samples, include unreclaimed garbage, and are not native/process memory. Simulator RSS covers only the benchmark process, excluding SpringBoard and simulator services. These numbers cannot establish application/device working-set requirements.
 
 ## iOS application store / macOS host latency
 
-Cells are **median / p95 / max milliseconds**. Repeated measurements are summarized in the checked-in JSON artifacts; each summary includes its repetition count.
+Cells are **median / p95 / max milliseconds**. Repeated measurements are summarized in the saved JSON artifacts; each summary includes its repetition count.
 
 | Operation | 100 | 1,000 | 10,000 | 50,000 | 100,000 |
 | --- | --- | --- | --- | --- | --- |
@@ -135,7 +137,50 @@ Files are sampled after import while the production connection is open. WAL page
 | 50000 | 698.52 | n/a | 162.66 | 162.66 |
 | 100000 | 1356.56 | n/a | 698.52 | 698.52 |
 
-iOS uses `getrusage.ru_maxrss`: a cumulative process high water, including JSON fixture construction/migration, prior datasets, allocator retention and SQLite. Its pagination columns are **RSS high water** before/after, not current live pagination allocation. Android RSS is sampled using host `ps` roughly every 100 ms; short spikes can be missed. Android import/pagination columns use JVM used-heap samples, include unreclaimed garbage, and are not native/process memory. These numbers cannot establish application/device working-set requirements.
+iOS uses `getrusage.ru_maxrss`: a cumulative process high water, including JSON fixture construction/migration, prior datasets, allocator retention and SQLite. Its pagination columns are **RSS high water** before/after, not current live pagination allocation. Android RSS is sampled using host `ps` roughly every 100 ms; short spikes can be missed. Android import/pagination columns use JVM used-heap samples, include unreclaimed garbage, and are not native/process memory. Simulator RSS covers only the benchmark process, excluding SpringBoard and simulator services. These numbers cannot establish application/device working-set requirements.
+
+## iOS application store / iPhone 17 Pro iOS 26.5 Simulator latency
+
+Cells are **median / p95 / max milliseconds**. Repeated measurements are summarized in the saved JSON artifacts; each summary includes its repetition count.
+
+| Operation | 100 | 1,000 | 10,000 | 50,000 | 100,000 |
+| --- | --- | --- | --- | --- | --- |
+| account_switch | 6.560 / 8.653 / 8.653 | 6.476 / 9.543 / 9.543 | 6.839 / 8.902 / 8.902 | 4.606 / 8.210 / 8.210 | 6.678 / 9.873 / 9.873 |
+| cached_range_checkpoint | 0.035 / 0.054 / 0.099 | 0.038 / 0.039 / 0.039 | 0.038 / 0.041 / 0.043 | 0.042 / 0.066 / 0.069 | 0.040 / 0.042 / 0.043 |
+| close_reopen | 3.215 / 3.599 / 3.599 | 3.161 / 3.425 / 3.425 | 3.378 / 3.428 / 3.428 | 2.186 / 2.347 / 2.347 | 3.408 / 3.778 / 3.778 |
+| duplicate_batch_replay | 0.049 / 0.059 / 0.065 | 0.049 / 0.060 / 0.066 | 0.049 / 0.062 / 0.067 | 0.048 / 0.049 / 0.062 | 0.049 / 0.062 / 0.065 |
+| durable_batch100 | 15.971 / 16.269 / 16.269 | 16.873 / 20.576 / 20.576 | 16.762 / 21.185 / 21.185 | 17.294 / 19.227 / 19.227 | 16.745 / 22.070 / 22.070 |
+| initialization | 3.259 / 5.518 / 5.518 | 2.871 / 3.297 / 3.297 | 2.822 / 3.360 / 3.360 | 1.999 / 9.669 / 9.669 | 2.236 / 6.997 / 6.997 |
+| latest30 | 0.471 / 0.609 / 0.645 | 0.427 / 0.453 / 0.486 | 0.420 / 0.449 / 0.477 | 0.421 / 0.446 / 0.495 | 0.426 / 0.463 / 0.499 |
+| older_reaction_update | 0.215 / 1.813 / 1.813 | 0.217 / 0.598 / 0.598 | 0.212 / 0.559 / 0.559 | 0.199 / 0.577 / 0.577 | 0.202 / 0.775 / 0.775 |
+| older30 | 0.568 / 0.746 / 0.844 | 0.465 / 0.485 / 0.540 | 0.464 / 0.513 / 0.542 | 0.465 / 0.517 / 0.548 | 0.467 / 0.491 / 0.500 |
+| room_reopen | 0.419 / 0.442 / 0.455 | 0.416 / 0.438 / 0.467 | 0.426 / 0.447 / 0.447 | 0.413 / 0.446 / 0.457 | 0.452 / 0.612 / 0.657 |
+| single_upsert | 0.603 / 0.932 / 0.932 | 0.384 / 0.491 / 0.491 | 0.371 / 1.539 / 1.539 | 0.376 / 0.562 / 0.562 | 0.351 / 0.537 / 0.537 |
+| transaction30 | 5.248 / 6.055 / 6.055 | 5.152 / 5.325 / 5.325 | 5.009 / 5.274 / 5.274 | 5.133 / 11.427 / 11.427 | 5.152 / 12.861 / 12.861 |
+| transaction100 | 15.819 / 21.492 / 21.492 | 17.077 / 22.562 / 22.562 | 15.998 / 20.286 / 20.286 | 16.290 / 23.586 / 23.586 | 16.407 / 18.092 / 18.092 |
+| unread_restore | 0.024 / 0.035 / 0.044 | 0.035 / 0.038 / 0.044 | 0.034 / 0.041 / 0.043 | 0.034 / 0.036 / 0.037 | 0.025 / 0.032 / 0.033 |
+
+### Storage and migration
+
+| Messages | DB MiB | WAL MiB | SHM bytes | DB+WAL+SHM bytes/message | Checkpoint payload bytes | Retained JSON MiB/source | Import ms | Migration median / p95 / max ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.08 | 0.15 | 32768 | 2712.8 | 225 | 0.07 | 73.2 | 23.060 / 23.132 / 23.132 |
+| 1,000 | 0.08 | 1.22 | 32768 | 1391.9 | 230 | 0.75 | 171.3 | 182.377 / 182.977 / 182.977 |
+| 10,000 | 11.97 | 4.53 | 32768 | 1732.9 | 238 | 7.52 | 1889.6 | 1787.072 / 1892.314 / 1892.314 |
+| 50,000 | 58.55 | 1.57 | 32768 | 1261.5 | 239 | 37.80 | 9318.3 | 9087.423 / 9132.442 / 9132.442 |
+| 100,000 | 119.22 | 1.63 | 32768 | 1267.5 | 244 | 75.65 | 19153.8 | 19378.999 / 19504.861 / 19504.861 |
+
+Files are sampled after import while the production connection is open. WAL pages may contain most of a small database; DB-only bytes/message would understate allocated storage. Free pages and index/header overhead are included in physical sizes. Three retained migration sources/databases exist per size; the table gives one source, not their combined disk usage. Logical checkpoint/receipt bytes below exclude B-tree/index/overflow-page and free-page overhead. There is no defensible additive physical per-table allocation from file sizes alone.
+
+| Messages | Process RSS high water MiB | Import heap sample high water MiB (Android) | Pagination before MiB | Pagination after MiB |
+| --- | --- | --- | --- | --- |
+| 100 | 88.72 | n/a | 85.22 | 85.22 |
+| 1000 | 102.61 | n/a | 95.00 | 95.00 |
+| 10000 | 221.44 | n/a | 102.95 | 102.95 |
+| 50000 | 640.33 | n/a | 221.44 | 221.44 |
+| 100000 | 1013.77 | n/a | 640.33 | 640.33 |
+
+iOS uses `getrusage.ru_maxrss`: a cumulative process high water, including JSON fixture construction/migration, prior datasets, allocator retention and SQLite. Its pagination columns are **RSS high water** before/after, not current live pagination allocation. Android RSS is sampled using host `ps` roughly every 100 ms; short spikes can be missed. Android import/pagination columns use JVM used-heap samples, include unreclaimed garbage, and are not native/process memory. Simulator RSS covers only the benchmark process, excluding SpringBoard and simulator services. These numbers cannot establish application/device working-set requirements.
 
 ## Indexed plans and operations proportional to history
 
@@ -146,6 +191,12 @@ older: SEARCH TABLE chat_messages USING INDEX chat_messages_room_cursor (account
 ```
 
 iOS measured query plans at 100k:
+```text
+latest: SEARCH chat_messages USING INDEX chat_messages_page (account=? AND room_key=?)
+older: SEARCH chat_messages USING INDEX chat_messages_page (account=? AND room_key=? AND message_num<?)
+```
+
+iOS Simulator measured query plans at 100k:
 ```text
 latest: SEARCH chat_messages USING INDEX chat_messages_page (account=? AND room_key=?)
 older: SEARCH chat_messages USING INDEX chat_messages_page (account=? AND room_key=? AND message_num<?)
@@ -169,7 +220,7 @@ Android at 100k messages:
 | 100 | 83879 | 163.47 |
 | 1000 | 845124 | 1882.11 |
 
-Receipt growth experiments are single observations per payload size, **not latency distributions**. Elapsed time also includes post-transaction storage inspection. iOS receipts encode event arrays as base64; Android stores receipt JSON directly. Both duplicate canonical bodies when events include them. Core timing batches with empty event arrays materially understate that case.
+Receipt growth experiments are single observations per payload size, **not latency distributions**. Elapsed time also includes post-transaction storage inspection. iOS receipts encode event arrays as base64; Android stores receipt JSON directly. Both duplicate canonical bodies when events include them. Checkpoint payload totals aggregate all room checkpoint rows; Android includes three empty room keys created by its rapid-switch setup, so use the isolated ledger JSON column for equal-cardinality comparisons. Core timing batches with empty event arrays materially understate that case.
 
 iOS at 100k messages:
 
@@ -185,7 +236,17 @@ iOS at 100k messages:
 | 100 | 111764 | 291.27 |
 | 1000 | 1126760 | 2714.74 |
 
-Receipt growth experiments are single observations per payload size, **not latency distributions**. Elapsed time also includes post-transaction storage inspection. iOS receipts encode event arrays as base64; Android stores receipt JSON directly. Both duplicate canonical bodies when events include them. Core timing batches with empty event arrays materially understate that case.
+Receipt growth experiments are single observations per payload size, **not latency distributions**. Elapsed time also includes post-transaction storage inspection. iOS receipts encode event arrays as base64; Android stores receipt JSON directly. Both duplicate canonical bodies when events include them. Checkpoint payload totals aggregate all room checkpoint rows; Android includes three empty room keys created by its rapid-switch setup, so use the isolated ledger JSON column for equal-cardinality comparisons. Core timing batches with empty event arrays materially understate that case.
+
+iOS Simulator at 100k messages:
+
+| Distinct invalidation events submitted | Ledger entries | Ledger JSON bytes | Checkpoint payload bytes | Receipt rows | Receipt stored value bytes |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2 | 58 | 1188 | 132 | 1696 |
+| 100 | 101 | 3615 | 4745 | 133 | 10888 |
+| 1000 | 1001 | 36916 | 38046 | 134 | 104080 |
+
+Receipt growth experiments are single observations per payload size, **not latency distributions**. Elapsed time also includes post-transaction storage inspection. iOS receipts encode event arrays as base64; Android stores receipt JSON directly. Both duplicate canonical bodies when events include them. Checkpoint payload totals aggregate all room checkpoint rows; Android includes three empty room keys created by its rapid-switch setup, so use the isolated ledger JSON column for equal-cardinality comparisons. Core timing batches with empty event arrays materially understate that case.
 
 Receipt lookups select one metadata key, never load the whole receipt collection. Receipt rows/keys/indexes and body-bearing values grow with retained batches; there is no automatic compaction. The mutation ledger is embedded in the room checkpoint JSON. Each upsert reads/decodes and writes/encodes that checkpoint; later transaction completion also rewrites it. Consequently writes cost roughly records × ledger size and can grow with historical mutations even when message queries are bounded. Room-state JSON excludes transcript bodies; ranges and pins can grow with coverage fragmentation and pinned-item count. Range union/validation and metadata JSON rewrites scale with those collections. Unread projection restore scales with rooms, not transcript rows. These collection dimensions were inspected but not exhaustively benchmarked with highly fragmented ranges or huge pin/account-room lists.
 
@@ -200,7 +261,7 @@ Supplemental iOS runs reuse retained files. Its recorded ledger cardinality is a
 
 ## Concurrent workloads and UI executor checks
 
-At every scale: 100 concurrently submitted single-message durable transactions, 25 older-page reads, 25 monotonic read-outbox transactions and 25 queue probes. Then 25 cached room reopenings, 15 account round trips and 7 close/reopen cycles. Assertions verify original messages plus 100 unique records, revision 6 retained, maximum pending read checkpoint, and other-account isolation. Queue probes are tiny operations submitted to the same actor/executor: their latency includes queue wait and dispatch; they are not instrumented per-write enqueue-to-start measurements. Transaction call latency includes both waiting and execution.
+At every scale: 100 concurrently submitted single-message durable transactions, 25 older-page reads, 25 monotonic read-outbox transactions and 25 queue probes. Then 25 cached room reopenings, 15 account round trips and 7 close/reopen cycles. Android retains per-account helpers; iOS changes its single current connection when switching accounts, so their account-switch timings include different existing connection-management work. Assertions verify original messages plus 100 unique records, revision 6 retained, maximum pending read checkpoint, and other-account isolation. Queue probes are tiny operations submitted to the same actor/executor: their latency includes queue wait and dispatch; they are not instrumented per-write enqueue-to-start measurements. Transaction call latency includes both waiting and execution.
 
 Android concurrent results (median / p95 / max ms):
 
@@ -221,6 +282,16 @@ iOS concurrent results (median / p95 / max ms):
 | 10000 | 34.443 / 61.143 / 63.423 | 76.534 / 82.472 / 82.972 | 76.574 / 82.517 / 83.013 | 76.577 / 82.518 / 83.013 | 86.88 |
 | 50000 | 29.183 / 54.716 / 56.883 | 63.300 / 68.667 / 69.151 | 63.342 / 68.705 / 69.191 | 63.799 / 68.668 / 69.192 | 72.30 |
 | 100000 | 32.797 / 65.490 / 68.751 | 78.054 / 83.867 / 84.353 | 78.107 / 83.901 / 84.389 | 78.107 / 83.902 / 84.390 | 87.67 |
+
+iOS Simulator concurrent results (median / p95 / max ms):
+
+| Messages | 100 incoming transactions | Pagination | Checkpoint transactions | Queue probe | Whole workload ms |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 25.660 / 46.102 / 49.141 | 55.958 / 61.607 / 62.120 | 56.012 / 61.661 / 62.171 | 55.962 / 61.608 / 62.173 | 66.17 |
+| 1000 | 28.032 / 51.429 / 53.638 | 60.380 / 65.968 / 66.537 | 60.433 / 66.013 / 66.577 | 60.389 / 66.014 / 66.538 | 70.32 |
+| 10000 | 26.162 / 42.842 / 44.637 | 55.491 / 62.005 / 62.534 | 56.348 / 62.060 / 62.576 | 55.492 / 62.011 / 62.580 | 66.30 |
+| 50000 | 24.239 / 45.770 / 47.723 | 54.483 / 60.068 / 60.518 | 55.001 / 59.577 / 59.616 | 54.499 / 59.577 / 60.068 | 64.08 |
+| 100000 | 29.929 / 53.375 / 55.361 | 62.054 / 67.607 / 68.118 | 62.097 / 67.153 / 67.649 | 62.055 / 67.112 / 67.650 | 71.34 |
 
 The iOS supplemental observer measures BEGIN through completed COMMIT, including SQLite lock/commit time but excluding actor queue wait. Mixed one/100-record transactions: 268.106 / 277.058 / 286.263 ms. Rapid switching among three cached synthetic room keys (50 repetitions): 0.038 / 0.046 / 0.070 ms. This supplements account switching and actual UI room-switch/logout/revocation checks in the offline-cache harness. Android rapid switching among three cached room keys (50 repetitions), cached reopening and account switching are measured. Actual UI room-switch frame latency and separately instrumented Android SQLite service time remain unmeasured.
 
@@ -267,12 +338,16 @@ Existing SDK durable-acknowledgement transport tests on **both** platforms asser
 - android_sdk: 38 tests, 0 failures, 0 errors, 0 skipped
 - ios_sdk: 30 tests, 0 failures
 - ios_offline_harness: 4 groups, True passed
+- ios_simulator_primary: 5 dataset_sizes, True passed
+- ios_simulator_supplemental: False passed, Retained simulator session and temporary database absent on continuation; not measured reason
 
 Executed commands: Android opt-in benchmark (`:app:testDebugUnitTest --tests '*ChatDatabaseBenchmarkTest' --offline` with benchmark environment and heap init script), instrumented request runner, full `./gradlew :app:testDebugUnitTest :zoanalytics:testDebugUnitTest --offline` (133 discovered app tests: 131 passed, 2 opt-in benchmarks skipped; 38 SDK tests passed). iOS `swift test --disable-sandbox --scratch-path /private/tmp/zostream-local-db-ios-build --cache-path /private/tmp/zostream-local-db-ios-cache` from `Library/ios`: 30 passed. `python3 Tests/run_chat_offline_cache_checks.py` from the iOS app: all four groups passed. Primary, supplemental, legacy request and realtime/store request benchmark runners executed successfully. `git diff --check` passed in API, Android and iOS repositories. Benchmark fixtures additionally executed with opt-in enabled; the two skips apply only to the ordinary full regression suite.
 
-Primary Android benchmark: all five scales passed, including three full migrations at every scale, uniqueness/revision/checkpoint assertions, off-main executor assertion, WAL inspection and measured query plans. Primary iOS benchmark: all five scales passed with the same scale/concurrency/migration checks. Supplemental receipt/ledger/service/heartbeat checks and app request fixtures passed. See final validation additions below for exact commands and suite totals.
+Primary Android benchmark: all five scales passed, including three full migrations at every scale, uniqueness/revision/checkpoint assertions, off-main executor assertion, WAL inspection and measured query plans. Primary iOS host and simulator benchmarks: all five scales passed with the same scale/concurrency/migration checks. Supplemental receipt/ledger/service/heartbeat checks and app request fixtures passed. See final validation additions below for exact commands and suite totals.
 
 Remaining verification: physical Android/iOS release builds on low-memory devices; real app frame timing, CPU/energy and cold filesystem caches; physical-device UI application runs and display frame timing (simulator runs here execute a command-line store/model harness, not the SwiftUI application); individual Android transaction service timings; actual process restart rather than model/store reconstruction; complete Android realtime + SQL counter integration; process live-allocation profiling separated from synthetic fixture generation; highly fragmented ranges, very large pin lists and account room lists; real Firebase Emulator/network/production bandwidth measurements. Three migration samples and five post-ledger Android transaction samples provide limited tail confidence. Concurrent runs and an 8 GiB host can amplify GC, memory pressure and scheduling tails.
+
+The archived primary simulator run completed all five sizes. The supplemental simulator checkpoint/reaction/service/heartbeat run was not completed: by the December 5 continuation the selected simulator session and retained temporary database were absent; simctl returned unknown session. These supplemental measurements remain available for the macOS host only. Re-run the primary simulator benchmark followed immediately by ExtraBench to measure them; ExtraBench rejects a missing primary database rather than silently benchmarking a newly empty store.
 
 ## Recommendations
 

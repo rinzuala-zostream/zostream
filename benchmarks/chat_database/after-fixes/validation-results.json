@@ -1,0 +1,26 @@
+{
+  "android_app": {
+    "tests": 140,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 4
+  },
+  "android_sdk": {
+    "tests": 38,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "ios_sdk": {
+    "tests": 30,
+    "failures": 0
+  },
+  "ios_offline_harness": {
+    "groups": 5,
+    "passed": true
+  },
+  "android_fresh_build": {
+    "tasks_executed": 60,
+    "passed": true
+  }
+}

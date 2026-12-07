@@ -12,6 +12,9 @@ return [
         'shared_room_events_only' => (bool) env('CHAT_SHARED_ROOM_EVENTS_ONLY', false),
         'shared_room_events_compatibility_verified' => (bool) env('CHAT_SHARED_ROOM_EVENTS_COMPATIBILITY_VERIFIED', false),
         'shared_room_events_publication_safe' => (bool) env('CHAT_SHARED_ROOM_EVENTS_PUBLICATION_SAFE', false),
+        'publication_capabilities_enabled' => (bool) env('CHAT_PUBLICATION_CAPABILITIES_ENABLED', false),
+        'restricted_publication_enabled' => (bool) env('CHAT_RESTRICTED_PUBLICATION_ENABLED', false),
+        'publication_capability_ttl_seconds' => (int) env('CHAT_PUBLICATION_CAPABILITY_TTL_SECONDS', 60),
         // Shortened only by disposable concurrency harnesses. Production
         // defaults preserve the established room lock lease and wait window.
         'room_lock_ttl_seconds' => (int) env('CHAT_ROOM_LOCK_TTL_SECONDS', 120),

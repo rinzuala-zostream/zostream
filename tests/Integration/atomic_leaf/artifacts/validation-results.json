@@ -1,0 +1,21 @@
+{
+  "security_cases_passed": 80,
+  "http_proof_scenarios_passed": 8,
+  "performance_cells": 15,
+  "performance_sends": 300,
+  "contention_unique_messages": 8,
+  "backend_test_command": "php -d memory_limit=512M vendor/bin/phpunit --filter='ChatApiTest|AppleSubscriptionVerifierTest'",
+  "backend_tests_passed": 35,
+  "backend_assertions": 563,
+  "backend_deprecations": 5,
+  "php_syntax_valid": true,
+  "python_compilation_valid": true,
+  "git_diff_check_passed": true,
+  "new_file_whitespace_check_passed": true,
+  "production_files_unchanged": [
+    "app/Services/Chat/ChatService.php",
+    "Library/firebase/database.rules.json",
+    "config/services.php"
+  ],
+  "rules_sha256": "e7feec003683ae4e13540aa6b225bb99381f7a9d99903adeb8e24b8b1bea1f40"
+}

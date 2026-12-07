@@ -3,6 +3,7 @@ import ZoAnalytics
 @main struct ExtraBench {
  static func main() async throws {
   let original=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1].replacingOccurrences(of:"ios-simulator-extra-results",with:"ios-simulator-results").replacingOccurrences(of:"ios-extra-results",with:"ios-results")))) as! [String:Any]
+  guard FileManager.default.fileExists(atPath:original["database_directory"] as! String) else { throw NSError(domain:"BenchmarkRequiresFreshPrimaryDatabase",code:1) }
   let dir=URL(fileURLWithPath:original["database_directory"] as! String),owner="benchmark-100000",db=ChatDiskStore(directory:dir)
   _=await db.history(owner:owner,key:"global");_=DBTrace.takeDurations()
   var results=[String:Any]()
@@ -25,7 +26,9 @@ import ZoAnalytics
   var room=0
   results["rapid_room_switch"]=await measure(50){room=room%3+1;check(await db.history(owner:owner,key:"room:\(room)") != nil)}
   let heartbeat=Task { @MainActor in var delays=[Double](); for _ in 0..<100 {let t=now();try await Task.sleep(for:.milliseconds(5));delays.append(max(0,now()-t-5))};return stats(delays)}
-  var ledger=await db.checkpoints(owner:owner,key:"global");results["ledger_entries"]=ledger.appliedMutations?.count ?? 0
+  var ledger=await db.checkpoints(owner:owner,key:"global")
+  let ledgerStorage=await Task.detached{inspect(file(dir,owner))}.value
+  results["ledger_entries"]=Int((ledgerStorage["mutation_ledger_rows_bytes"] as! [[String]])[0][0])!
   var growth=[[String:Any]]()
   for count in [1,100,1000] {
    let rows=try (1...count).map{try message($0,6)}

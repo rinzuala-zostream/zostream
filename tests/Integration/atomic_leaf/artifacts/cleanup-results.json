@@ -1,0 +1,18 @@
+{
+  "final_snapshot": {
+    "rows": 697535,
+    "sha256": "5074f89ba61059b43986f941d1d2e5b5e2a0270c8e881f2956ff6a5e11bedf6e",
+    "file": "/private/tmp/zo-atomic-final.ndjson",
+    "bytes": 200945458
+  },
+  "task_service_ports_closed": [
+    9004,
+    9005,
+    18184,
+    13316,
+    16389,
+    4404,
+    4504
+  ],
+  "demo_emulator_stopped": true
+}

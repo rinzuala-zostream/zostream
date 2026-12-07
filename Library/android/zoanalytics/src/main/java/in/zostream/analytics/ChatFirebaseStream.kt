@@ -11,6 +11,8 @@ interface ChatFirebaseSource {
     fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit)
     fun invalidate(owner: String, uid: String)
     fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable
+    fun observeMessages(path: String, limit: Int, coverageVerified: Boolean, coveredThrough: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable =
+        observe(path, limit, coveredThrough.takeIf { coverageVerified }, onValue, onError)
     fun observeChildren(path: String, limit: Int, afterCursor: Long, onChild: (String, JSONObject) -> Unit, onError: () -> Unit): Closeable
 }
 
@@ -103,6 +105,7 @@ internal class ChatFirebaseStream(
     sharedRoomEvents: Boolean = false,
     initialChangeSequence: Long = 0,
     private val persist: ((ChatDurableSyncBatch, (Boolean) -> Unit) -> Unit)? = null,
+    private val messageCoverage: (() -> Pair<Boolean, Long?>)? = null,
 ) : Closeable {
     private val main = Handler(Looper.getMainLooper())
     private val observations = mutableListOf<Closeable>()
@@ -208,7 +211,9 @@ internal class ChatFirebaseStream(
                 }
             }
         }, denied)
-        if (scope != null) observations += source.observe("chat_v1/rooms/$scope/messages", 30, null, { snapshot ->
+        if (scope != null) {
+            val coverage = messageCoverage?.invoke() ?: (false to null)
+            observations += source.observeMessages("chat_v1/rooms/$scope/messages", 30, coverage.first, coverage.second, { snapshot ->
             if (valid(run)) {
                 retryMs = 1_000
                 snapshot.keys().forEach { key ->
@@ -236,7 +241,8 @@ internal class ChatFirebaseStream(
                 }
                 if (!sharedRoomEvents && (persist == null || initialRecoveryPending)) scheduleDrain()
             }
-        }, denied)
+            }, denied)
+        }
         if (sharedRoomEvents) attachSharedEvents(run)
     }
 

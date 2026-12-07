@@ -79,6 +79,7 @@ class ZoChatClient(
     var isConnected = false
         private set
     var firebaseSource: ChatFirebaseSource? = null
+    var messageCoverage: ((String) -> Pair<Boolean, Long?>)? = null
     @Volatile var watchSocket = false
     var usesFirebaseRealtime = false
         private set
@@ -438,6 +439,7 @@ class ZoChatClient(
             },
             sharedRoomEvents = room?.optBoolean("shared_room_events") == true,
             initialChangeSequence = room?.optLong("change_event_cursor") ?: 0,
+            messageCoverage = roomId?.let { id -> { messageCoverage?.invoke(id) ?: (false to null) } },
             persist = durableSyncApplier,
         ).also { it.start() }
     }

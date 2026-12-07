@@ -23,18 +23,25 @@ private final class ChatURLProtocol: URLProtocol {
 @MainActor
 private final class FirebaseFixture: ChatFirebaseSource {
     var observers: [String: @MainActor @Sendable ([String: Any]) -> Void] = [:]
+    var messageCursors: [UInt64?] = []
     var childObservers: [String: @MainActor @Sendable (String, [String: Any]) -> Void] = [:]
     var initialValues: [String: Any] = [:]
     func authenticate(owner: String, loadToken: @escaping @MainActor @Sendable () async throws -> ChatFirebaseToken) async throws -> String { "uid" }
     func invalidate(owner: String, uid: String) {}
     func observe(path: String, limit: UInt?, afterCursor: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                  onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
-        if path.contains("/messages") { XCTAssertNil(afterCursor) }
         observers[path] = onValue
         if path == ".info/connected" { onValue(["value": true]) }
         else if limit == nil { onValue(["value": initialValues[path] ?? [:]]) }
         else { onValue(initialValues[path] as? [String: Any] ?? [:]) }
         return { [weak self] in self?.observers.removeValue(forKey: path) }
+    }
+    func observeMessages(path: String, limit: UInt, coverageVerified: Bool, coveredThrough: UInt64?,
+                         onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
+                         onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
+        messageCursors.append(coverageVerified ? coveredThrough : nil)
+        return observe(path: path, limit: limit, afterCursor: coverageVerified ? coveredThrough : nil,
+                       onValue: onValue, onError: onError)
     }
     func observeChildren(path: String, limit: UInt, afterCursor: UInt64,
                          onChild: @escaping @MainActor @Sendable (String, [String: Any]) -> Void,
@@ -49,6 +56,30 @@ private final class FirebaseFixture: ChatFirebaseSource {
 }
 
 final class ChatClientTests: XCTestCase {
+    @MainActor
+    func testMessageListenerUsesOnlyVerifiedContiguousCoverage() async throws {
+        let fixture = FirebaseFixture()
+        let stream = ChatFirebaseStream(source: fixture, owner: "coverage-owner", roomID: "r", cursor: 0,
+            active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 30) },
+            sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 0, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { _, _ in },
+            messageCoverage: { (true, 42) })
+        stream.start()
+        for _ in 0..<50 where fixture.messageCursors.isEmpty { await Task.yield() }
+        XCTAssertEqual(fixture.messageCursors, [42])
+        stream.close()
+
+        let fallback = ChatFirebaseStream(source: fixture, owner: "fallback-owner", roomID: "r", cursor: 0,
+            active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 30) },
+            sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 0, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { _, _ in })
+        fallback.start()
+        for _ in 0..<50 where fixture.messageCursors.count < 2 { await Task.yield() }
+        XCTAssertNil(fixture.messageCursors.last!)
+        fallback.close()
+    }
     @MainActor
     func testUnreadStreamClosesAndRequestsLegacyRecoveryWhenFlagIsDisabled() async throws {
         let fixture = FirebaseFixture()

@@ -1,0 +1,19 @@
+{
+  "initial_jvm_max_heap_bytes": 2147483648,
+  "final_jvm_max_heap_bytes": 4294967296,
+  "initial_large_grid_completed": false,
+  "reason": "Native emulator Java heap exhausted while accumulating many 100k-history fixtures; failed run excluded from final percentiles",
+  "cli_bulk_export_usable": false,
+  "cli_export_result": "Unexpected server error JSON, despite CLI export-complete text; not used",
+  "bounded_export": {
+    "rows": 454691,
+    "sha256": "c8229f59fe98ec648f706755bb4cb8a97982f2620187ef38b0024ac0277c7905",
+    "file": "/private/tmp/zo-atomic-preserved.ndjson",
+    "bytes": 128920559
+  },
+  "restore": {
+    "restored_rows": 454691,
+    "file": "/private/tmp/zo-atomic-preserved.ndjson"
+  },
+  "final_grid_strategy": "Three immutable history fixtures (1, 10k, 100k), grow membership only; count all preceding accepted sends in existing_messages_before"
+}

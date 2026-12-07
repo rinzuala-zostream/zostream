@@ -18,5 +18,13 @@
   "ios_offline_harness": {
     "groups": 4,
     "passed": true
+  },
+  "ios_simulator_primary": {
+    "dataset_sizes": 5,
+    "passed": true
+  },
+  "ios_simulator_supplemental": {
+    "passed": false,
+    "reason": "Retained simulator session and temporary database absent on continuation; not measured"
   }
 }
