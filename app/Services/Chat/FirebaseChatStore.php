@@ -135,13 +135,50 @@ class FirebaseChatStore
     {
         $ref = $this->database()->getReference('chat_v1/last_cursor');
 
-        return retry(5, fn () => $this->database()->runTransaction(function (Transaction $transaction) use ($ref) {
-            $previous = (int) $transaction->snapshot($ref)->getValue();
-            $next = max(now()->valueOf() * 1000, $previous + 1);
-            $transaction->set($ref, $next);
+        $startedAt = microtime(true);
+        $attempts = [];
+        $committed = false;
+        try {
+            $cursor = retry(5, function () use ($ref, &$attempts) {
+                $attempt = ['snapshot_ms' => 0, 'write_ms' => 0];
+                $stageStartedAt = microtime(true);
+                $phase = 'snapshot';
+                try {
+                    return $this->database()->runTransaction(function (Transaction $transaction) use ($ref, &$attempt, &$stageStartedAt, &$phase) {
+                        $previous = (int) $transaction->snapshot($ref)->getValue();
+                        $attempt['snapshot_ms'] = (int) round((microtime(true) - $stageStartedAt) * 1000);
+                        $next = max(now()->valueOf() * 1000, $previous + 1);
+                        $phase = 'write';
+                        $stageStartedAt = microtime(true);
+                        $transaction->set($ref, $next);
+                        $attempt['write_ms'] = (int) round((microtime(true) - $stageStartedAt) * 1000);
 
-            return $next;
-        }), 10, fn ($e) => $e instanceof \Kreait\Firebase\Exception\Database\TransactionFailed);
+                        return $next;
+                    });
+                } catch (\Throwable $e) {
+                    $attempt[$phase.'_ms'] = (int) round((microtime(true) - $stageStartedAt) * 1000);
+                    // Record types only: exception messages can contain remote request details.
+                    $attempt['error_type'] = $e::class;
+                    $attempt['cause_type'] = $e->getPrevious() ? $e->getPrevious()::class : null;
+                    throw $e;
+                } finally {
+                    $attempts[] = $attempt;
+                }
+            }, 10, fn ($e) => $e instanceof \Kreait\Firebase\Exception\Database\TransactionFailed);
+            $committed = true;
+
+            return $cursor;
+        } finally {
+            $totalMs = (int) round((microtime(true) - $startedAt) * 1000);
+            if ($totalMs >= 1000 || count($attempts) > 1) {
+                \Illuminate\Support\Facades\Log::warning('Slow chat cursor allocation', [
+                    'total_ms' => $totalMs,
+                    'attempt_count' => count($attempts),
+                    'committed' => $committed,
+                    'attempts' => $attempts,
+                ]);
+            }
+        }
     }
 
     public function customToken(string $uid, array $claims): string
