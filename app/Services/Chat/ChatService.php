@@ -471,7 +471,7 @@ class ChatService
 
     public function history(string $room, string $uid, ?int $before, ?int $after, bool $initial = false, int $limit = 30, bool $latestInitial = false): array
     {
-        $this->room($room, $uid);
+        $state = $this->room($room, $uid);
         $limit = max(1, min(30, $limit));
         $firstUnread = $initial ? $this->firstUnread($room, $uid) : null;
         $initialAfter = null;
@@ -484,7 +484,15 @@ class ChatService
         $cursor = $after;
         $end = $before;
         do {
-            $page = $this->store->query("rooms/$room/messages", 'cursor', $cursor !== null ? $cursor + 1 : null, $end !== null ? $end - 1 : null, $limit + 1, $after !== null);
+            // Cache raw pages across viewers, but always authorize above and
+            // render personal reactions below. Every message mutation advances
+            // sync_cursor, so sends, deletes and reactions use a fresh cache key.
+            $key = 'chat:history-page:v1:'.hash('sha256', json_encode([
+                $room, (int) ($state['sync_cursor'] ?? 0), $cursor, $end, $limit, $after !== null,
+            ]));
+            $page = Cache::remember($key, 15, fn () => $this->store->query(
+                "rooms/$room/messages", 'cursor', $cursor !== null ? $cursor + 1 : null,
+                $end !== null ? $end - 1 : null, $limit + 1, $after !== null));
             if (! $page) {
                 break;
             }

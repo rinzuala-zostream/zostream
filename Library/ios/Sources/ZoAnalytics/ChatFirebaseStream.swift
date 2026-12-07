@@ -295,9 +295,11 @@ final class ChatFirebaseStream {
             // Sync metadata and canonical messages arrive independently.
             // A later sync cursor must not suppress an unseen live message.
             let messageStartCursor = cursor
-            let coverage = messageCoverage?() ?? (false, nil)
-            observations.append(source.observeMessages(path: "chat_v1/rooms/\(roomID)/messages", limit: 30,
-                coverageVerified: coverage.0, coveredThrough: coverage.1, onValue: { [weak self] snapshot in
+            // History is loaded separately; sync recovers every event after this
+            // boundary. Do not download the old latest page merely to discard it
+            // below. This is a live-feed boundary, not proof of cache coverage.
+            observations.append(source.observe(path: "chat_v1/rooms/\(roomID)/messages", limit: 30,
+                afterCursor: messageStartCursor, onValue: { [weak self] snapshot in
                 guard let self, self.valid(run) else { return }
                 self.retrySeconds = 1
                 for value in snapshot.values {

@@ -21,6 +21,30 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ChatRoomSwitchTest {
+    @Test fun messageListenerUsesRecoveryBoundaryEvenWithoutCacheCoverage() {
+        val boundaries = mutableListOf<Long?>()
+        val source = object : ChatFirebaseSource {
+            override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
+            override fun invalidate(owner: String, uid: String) = Unit
+            override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
+                if (path.endsWith("/messages")) {
+                    assertEquals(30, limit)
+                    boundaries += afterCursor
+                }
+                return Closeable {}
+            }
+            override fun observeChildren(path: String, limit: Int, afterCursor: Long, onChild: (String, JSONObject) -> Unit, onError: () -> Unit) = Closeable {}
+        }
+        for (boundary in listOf(50L, 75L)) {
+            val stream = ChatFirebaseStream(source, "boundary-$boundary", "r", boundary, { true },
+                { _, _, callback -> callback(JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 30), null) },
+                {}, { _, _ -> }, { _, _ -> }, messageCoverage = { false to null })
+            stream.start(); shadowOf(Looper.getMainLooper()).idle()
+            stream.close()
+        }
+        assertEquals(listOf(50L, 75L), boundaries)
+    }
+
     @Test fun unreadAndRoomConsumersShareOneLeaseTimerAndRoomGrant() {
         val scopes = mutableListOf<String>()
         var unreadGrants = 0
@@ -119,7 +143,7 @@ class ChatRoomSwitchTest {
             override fun authenticate(owner: String, loadToken: ((JSONObject?) -> Unit) -> Unit, ready: (String?) -> Unit) = ready("uid")
             override fun invalidate(owner: String, uid: String) = Unit
             override fun observe(path: String, limit: Int?, afterCursor: Long?, onValue: (JSONObject) -> Unit, onError: () -> Unit): Closeable {
-                if (path.contains("/messages")) assertNull(afterCursor)
+                if (path.contains("/messages")) assertEquals(4L, afterCursor)
                 observers[path] = onValue
                 onValue(if (path == ".info/connected") JSONObject().put("value", true) else JSONObject())
                 return Closeable { observers.remove(path) }

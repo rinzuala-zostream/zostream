@@ -215,8 +215,10 @@ internal class ChatFirebaseStream(
             // Sync metadata can advance before this independent Firebase callback.
             // Filter replay against the attachment boundary, then deduplicate IDs.
             val messageStartCursor = cursor
-            val coverage = messageCoverage?.invoke() ?: (false to null)
-            observations += source.observeMessages("chat_v1/rooms/$scope/messages", 30, coverage.first, coverage.second, { snapshot ->
+            // History loads separately and sync recovers events after this boundary.
+            // Query the same boundary used by the callback instead of downloading
+            // the old latest page and discarding it. This is not cache coverage.
+            observations += source.observe("chat_v1/rooms/$scope/messages", 30, messageStartCursor, { snapshot ->
             if (valid(run)) {
                 retryMs = 1_000
                 snapshot.keys().forEach { key ->

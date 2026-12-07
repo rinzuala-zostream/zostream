@@ -31,6 +31,7 @@ private final class FirebaseFixture: ChatFirebaseSource {
     func observe(path: String, limit: UInt?, afterCursor: UInt64?, onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                  onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
         observers[path] = onValue
+        if path.hasSuffix("/messages") { messageCursors.append(afterCursor) }
         if path == ".info/connected" { onValue(["value": true]) }
         else if limit == nil { onValue(["value": initialValues[path] ?? [:]]) }
         else { onValue(initialValues[path] as? [String: Any] ?? [:]) }
@@ -39,7 +40,6 @@ private final class FirebaseFixture: ChatFirebaseSource {
     func observeMessages(path: String, limit: UInt, coverageVerified: Bool, coveredThrough: UInt64?,
                          onValue: @escaping @MainActor @Sendable ([String: Any]) -> Void,
                          onError: @escaping @MainActor @Sendable () -> Void) -> @MainActor @Sendable () -> Void {
-        messageCursors.append(coverageVerified ? coveredThrough : nil)
         return observe(path: path, limit: limit, afterCursor: coverageVerified ? coveredThrough : nil,
                        onValue: onValue, onError: onError)
     }
@@ -57,9 +57,9 @@ private final class FirebaseFixture: ChatFirebaseSource {
 
 final class ChatClientTests: XCTestCase {
     @MainActor
-    func testMessageListenerUsesOnlyVerifiedContiguousCoverage() async throws {
+    func testMessageListenerUsesRecoveryBoundaryWithoutClaimingCacheCoverage() async throws {
         let fixture = FirebaseFixture()
-        let stream = ChatFirebaseStream(source: fixture, owner: "coverage-owner", roomID: "r", cursor: 0,
+        let stream = ChatFirebaseStream(source: fixture, owner: "coverage-owner", roomID: "r", cursor: 50,
             active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
             lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 30) },
             sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 0, has_more: false, events: []) },
@@ -67,19 +67,45 @@ final class ChatClientTests: XCTestCase {
             messageCoverage: { (true, 42) })
         stream.start()
         for _ in 0..<50 where fixture.messageCursors.isEmpty { await Task.yield() }
-        XCTAssertEqual(fixture.messageCursors, [42])
+        XCTAssertEqual(fixture.messageCursors, [50])
         stream.close()
 
-        let fallback = ChatFirebaseStream(source: fixture, owner: "fallback-owner", roomID: "r", cursor: 0,
+        let fallback = ChatFirebaseStream(source: fixture, owner: "fallback-owner", roomID: "r", cursor: 75,
             active: { true }, token: { ChatFirebaseToken(firebase_uid: "uid", custom_token: "token", display_name: nil, is_admin: nil) },
             lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 30) },
             sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 0, has_more: false, events: []) },
             connection: { _ in }, changed: { _, _ in }, message: { _, _ in })
         fallback.start()
         for _ in 0..<50 where fixture.messageCursors.count < 2 { await Task.yield() }
-        XCTAssertNil(fixture.messageCursors.last!)
+        XCTAssertEqual(fixture.messageCursors.last!, 75)
         fallback.close()
     }
+    @MainActor
+    func testIncrementalListenerStillRecoversMoreThanThirtyMissedMessages() async throws {
+        let fixture = FirebaseFixture()
+        var received: [String] = []
+        var requested: [UInt64] = []
+        let stream = ChatFirebaseStream(source: fixture, owner: "missed-history", roomID: "r", cursor: 50,
+            active: { true }, token: { throw CancellationError() },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60) },
+            sync: { _, cursor, _ in
+                requested.append(cursor)
+                let end: UInt64 = cursor == 50 ? 85 : 115
+                let events = try ((cursor + 1)...end).map { number in
+                    let message = try JSONDecoder().decode(ChatMessage.self, from: Data(
+                        "{\"id\":\"\(number)\",\"room_id\":\"r\",\"user_id\":\"bob\",\"request_id\":\"op\",\"display_name\":\"Bob\",\"body\":\"Hello\",\"spoiler\":false,\"deleted\":false,\"created_at\":\"2026-12-07T00:00:00Z\"}".utf8))
+                    return ChatFirebaseSync.Event(kind: "created", cursor: number, sequence: number, message_id: String(number), message: message)
+                }
+                return ChatFirebaseSync(cursor_expired: false, next_cursor: end, has_more: end < 115, events: events)
+            }, connection: { _ in }, changed: { _, _ in }, message: { item, _ in received.append(item.id) })
+        stream.start(); defer { stream.close() }
+        for _ in 0..<300 where stream.cursor < 115 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(fixture.messageCursors, [50])
+        XCTAssertEqual(requested, [50, 85])
+        XCTAssertEqual(received, (51...115).map(String.init))
+        XCTAssertEqual(stream.cursor, 115)
+    }
+
     @MainActor
     func testUnreadStreamClosesAndRequestsLegacyRecoveryWhenFlagIsDisabled() async throws {
         let fixture = FirebaseFixture()
