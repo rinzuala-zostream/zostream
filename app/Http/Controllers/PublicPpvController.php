@@ -96,6 +96,7 @@ class PublicPpvController extends Controller
 
         $content = $this->presentation($item, $type);
         $shareTotals = [];
+        $ownerPayouts = null;
         if (Schema::hasColumn('ppv_owner_earnings', 'snapshot_version')) {
             $ledger = app(PpvOwnerLedger::class);
             $rows = $ledger->locked($type, (string) $item->id, function ($scope) use ($ledger) {
@@ -116,6 +117,29 @@ class PublicPpvController extends Controller
                     'subscription_discount' => $total['discount_cents'] / 100, 'price_adjustment' => $total['price_adjustment_cents'] / 100, 'zostream_share' => $total['zostream_cents'] / 100,
                     'content_owner_share' => $total['earned_cents'] / 100];
             }
+            // Project only public payout fields. Amounts are allocated to the selected
+            // sales, so a parent payment never leaks another title's payout amount.
+            $ownerPayouts = [
+                'totals' => array_map(fn ($total) => [
+                    'currency' => $total['currency'],
+                    'earned' => $total['earned_cents'] / 100,
+                    'paid' => $total['paid_cents'] / 100,
+                    'balance' => $total['balance_cents'] / 100,
+                    'status' => $total['status'],
+                    'issue_count' => $total['issue_count'],
+                ], $ledger->totals($rows)),
+                'payments' => DB::table('ppv_owner_allocations as a')
+                    ->join('ppv_owner_payments as p', 'p.id', '=', 'a.payment_id')
+                    ->whereIn('a.earning_id', $rows->pluck('id'))
+                    ->groupBy('p.id', 'p.paid_on', 'p.currency')
+                    ->orderByDesc('p.paid_on')->orderBy('p.id')
+                    ->selectRaw('p.paid_on, p.currency, SUM(a.amount_cents) as allocated_cents')
+                    ->get()->map(fn ($payment) => [
+                        'paid_on' => $payment->paid_on,
+                        'currency' => $payment->currency,
+                        'amount' => (int) $payment->allocated_cents / 100,
+                    ])->all(),
+            ];
         }
 
         // Pass an explicit public projection; never serialize content/payment models.
@@ -124,6 +148,7 @@ class PublicPpvController extends Controller
             'children' => $children,
             'summary' => $summary,
             'shareTotals' => $shareTotals,
+            'ownerPayouts' => $ownerPayouts,
             'period' => $period,
             'updatedAt' => $updatedAt,
         ])->header('Cache-Control', 'no-store')->header('X-Robots-Tag', 'noindex, nofollow');

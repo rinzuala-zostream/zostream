@@ -165,6 +165,49 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->assertSame('admin-one', DB::table('ppv_owner_payments')->value('created_by'));
     }
 
+    public function test_public_owner_payouts_follow_sales_period_and_hide_private_payment_fields(): void
+    {
+        $this->sale('2026-11-03 12:00:00');
+        $this->sale('2026-12-02 12:00:00');
+        $this->postJson($this->base.'/owner-payments', $this->payment([
+            'owner_name' => 'Private Owner', 'reference' => 'PRIVATE-BANK-REF', 'note' => 'Private payout note',
+        ]))->assertCreated();
+
+        $response = $this->withHeaders(['Authorization' => ''])->get('/ppv/movie/movie-one');
+        $response->assertOk()->assertSee('Content owner share &amp; payouts', false)
+            ->assertSee('Paid to owner')->assertSee('Outstanding balance')->assertSee('04 Dec 2026')
+            ->assertViewHas('ownerPayouts', fn ($p) => $p['totals'][0] === [
+                'currency' => 'INR', 'earned' => 140, 'paid' => 50, 'balance' => 90,
+                'status' => 'Partially paid', 'issue_count' => 0,
+            ] && $p['payments'] === [['paid_on' => '2026-12-04', 'currency' => 'INR', 'amount' => 50]])
+            ->assertDontSee('Private Owner')->assertDontSee('PRIVATE-BANK-REF')
+            ->assertDontSee('Private payout note')->assertDontSee('admin-one');
+
+        $this->get('/ppv/movie/movie-one?period=month')->assertOk()
+            ->assertViewHas('ownerPayouts', fn ($p) => $p['totals'][0]['earned'] === 70
+                && $p['totals'][0]['paid'] === 0 && $p['totals'][0]['balance'] === 70 && $p['payments'] === []);
+        $this->get('/ppv/movie/movie-one?period=today')->assertOk()
+            ->assertSee('No owner earnings in this report period.')
+            ->assertSee('No payouts recorded for these sales.');
+    }
+
+    public function test_public_episode_only_shows_its_allocated_part_of_a_parent_payout(): void
+    {
+        DB::table('seasons')->insert(['num' => 20, 'id' => 'season-one', 'movie_id' => '10', 'title' => 'Season one']);
+        DB::table('episodes')->insert(['num' => 30, 'id' => 'episode-one', 'season_id' => 'season-one', 'title' => 'Episode one']);
+        $this->sale('2026-11-03', ['movie_id' => 'season-one']);
+        $this->sale('2026-11-04', ['movie_id' => 'episode-one']);
+        $this->postJson('/api/v4/admin/catalog/ppv/parent/10/owner-payments', $this->payment(['amount' => '100.00']))->assertCreated();
+
+        $this->withHeaders(['Authorization' => ''])->get('/ppv/parent/10')->assertOk()
+            ->assertSee('Content owner share &amp; payouts', false)
+            ->assertViewHas('ownerPayouts', fn ($p) => $p['totals'][0]['earned'] === 140
+                && $p['totals'][0]['paid'] === 100 && $p['payments'][0]['amount'] === 100);
+        $this->get('/ppv/episode/episode-one')->assertOk()
+            ->assertViewHas('ownerPayouts', fn ($p) => $p['totals'][0]['paid'] === 30
+                && $p['payments'][0]['amount'] === 30);
+    }
+
     public function test_retries_are_idempotent_and_overpayment_precision_and_conflicting_retries_are_rejected(): void
     {
         $this->sale('2026-11-03');
