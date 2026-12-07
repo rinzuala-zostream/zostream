@@ -324,6 +324,7 @@ class ZoChatClient(
             if (data != null) roomVisible?.let { reportVisibility(data.getString("room_id"), it) }
             callback(data, error)
             if (data != null && revision == roomRevision && !closed) {
+                android.util.Log.w("ZoChatRTDB", "join realtime=${data.optBoolean("firebase_realtime")} source=${firebaseSource != null} visible=$roomVisible")
                 usesFirebaseRealtime = firebaseSource != null && data.optBoolean("firebase_realtime")
                 val candidate = data.optLong("sync_cursor")
                 firebaseCursor = if (durableSyncApplier != null) minOf(candidate, localAppliedRecoveryCursor ?: candidate) else candidate
