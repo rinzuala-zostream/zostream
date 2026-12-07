@@ -323,6 +323,29 @@ final class ChatClientTests: XCTestCase {
     }
 
     @MainActor
+    func testCanonicalMessageArrivesAfterSyncCursorAdvances() async throws {
+        let fixture = FirebaseFixture()
+        var received: [String] = []
+        let stream = ChatFirebaseStream(source: fixture, owner: "receiver-race", roomID: "r", cursor: 10,
+            active: { true }, token: { throw CancellationError() },
+            lease: { _ in ChatFirebaseLease(room_projection_refreshed: true, refresh_after_seconds: 60) },
+            sync: { _, _, _ in ChatFirebaseSync(cursor_expired: false, next_cursor: 20, has_more: false, events: []) },
+            connection: { _ in }, changed: { _, _ in }, message: { item, _ in received.append(item.id) })
+        stream.start()
+        defer { stream.close() }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(stream.cursor, 20)
+        let snapshot: [String: Any] = ["11": [
+            "id": "11", "room_id": "r", "cursor": 11, "sender_id": "bob", "sender_name": "Bob",
+            "client_op_id": "op", "body": "Hello", "spoiler": false, "deleted": false,
+            "created_at_iso": "2026-12-04T00:00:00Z"
+        ]]
+        fixture.observers["chat_v1/rooms/r/messages"]?(snapshot)
+        fixture.observers["chat_v1/rooms/r/messages"]?(snapshot)
+        XCTAssertEqual(received, ["11"])
+    }
+
+    @MainActor
     func testReceiptArrivingBeforeInitialRecoveryIsStillDelivered() async {
         let fixture = FirebaseFixture()
         let delivered = expectation(description: "Receipt received during startup")

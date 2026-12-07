@@ -21,6 +21,8 @@ class MemoryChatStore extends FirebaseChatStore
 
     public array $queries = [];
 
+    public array $readBatches = [];
+
     public array $writtenPaths = [];
 
     public array $writtenValues = [];
@@ -36,6 +38,13 @@ class MemoryChatStore extends FirebaseChatStore
         $this->gets[] = $path;
 
         return data_get($this->data, str_replace('/', '.', $path));
+    }
+
+    public function getMany(array $paths): array
+    {
+        $this->readBatches[] = $paths;
+
+        return array_map(fn (string $path) => $this->get($path), $paths);
     }
 
     public function update(array $values): void
@@ -146,6 +155,38 @@ class ChatApiTest extends TestCase
     private function send(string $uid, string $room = 'global', array $extra = []): \Illuminate\Testing\TestResponse
     {
         return $this->asUser($uid)->postJson("/api/v2/chat/rooms/$room/messages", array_merge(['room_id' => $room, 'body' => 'Hello', 'request_id' => (string) Str::uuid()], $extra));
+    }
+
+    public function test_send_preflight_remains_fresh_and_authorizes_before_returning_a_duplicate(): void
+    {
+        $this->join('alice');
+        $request = (string) Str::uuid();
+        $this->store->readBatches = [];
+        $message = $this->send('alice', extra: ['request_id' => $request])->assertCreated()->json('data.id');
+        $this->assertSame([[
+            'state' => 'rooms/global/state',
+            'member' => 'rooms/global/members/alice',
+            'request' => "room_requests/global/alice/$request",
+        ]], $this->store->readBatches);
+        $this->send('alice', extra: ['request_id' => $request])->assertCreated()->assertJsonPath('data.id', $message);
+        $this->send('alice', extra: ['request_id' => $request, 'room_id' => 'movie-other'])->assertUnprocessable();
+        $writes = $this->store->updateCalls;
+        $transactions = $this->store->cursorTransactions;
+        $this->store->data['rooms']['global']['members']['alice']['active'] = false;
+        $this->send('alice', extra: ['request_id' => $request])->assertForbidden();
+        $this->store->data['rooms']['global']['members']['alice']['active'] = true;
+        $this->store->data['rooms']['global']['members']['alice']['can_send'] = false;
+        $this->send('alice', extra: ['request_id' => $request])->assertForbidden();
+        $this->store->data['rooms']['global']['members']['alice']['can_send'] = true;
+        $this->store->data['rooms']['global']['state']['can_send'] = false;
+        $this->send('alice', extra: ['request_id' => $request])->assertForbidden();
+        $this->store->data['rooms']['global']['state']['active'] = false;
+        $this->send('alice', extra: ['request_id' => $request])->assertStatus(410);
+        unset($this->store->data['rooms']['global']['state']);
+        $this->send('alice', extra: ['request_id' => $request])->assertNotFound();
+        $this->assertSame($writes, $this->store->updateCalls);
+        $this->assertSame($transactions, $this->store->cursorTransactions);
+        $this->assertCount(8, $this->store->readBatches);
     }
 
     public function test_shared_change_stream_dual_mode_and_gated_fanout_costs(): void

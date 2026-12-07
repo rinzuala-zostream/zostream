@@ -292,6 +292,9 @@ final class ChatFirebaseStream {
             if value { self.scheduleDrain() }
         }, onError: failed))
         if let roomID {
+            // Sync metadata and canonical messages arrive independently.
+            // A later sync cursor must not suppress an unseen live message.
+            let messageStartCursor = cursor
             let coverage = messageCoverage?() ?? (false, nil)
             observations.append(source.observeMessages(path: "chat_v1/rooms/\(roomID)/messages", limit: 30,
                 coverageVerified: coverage.0, coveredThrough: coverage.1, onValue: { [weak self] snapshot in
@@ -300,7 +303,7 @@ final class ChatFirebaseStream {
                 for value in snapshot.values {
                     guard let record = value as? [String: Any], let id = record["id"] as? String,
                           let recordCursor = (record["cursor"] as? NSNumber)?.uint64Value,
-                          recordCursor > self.cursor, self.deliveredMessages.insert(id).inserted,
+                          recordCursor > messageStartCursor, self.deliveredMessages.insert(id).inserted,
                           let message = self.liveMessage(record) else { continue }
                     self.observedCanonicalCursor = max(self.observedCanonicalCursor, recordCursor)
                     self.message(message, false)

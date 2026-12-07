@@ -11,9 +11,12 @@ class ChatService
 {
     public function __construct(public FirebaseChatStore $store) {}
 
-    private function publish(array $updates): void
+    private function publish(array $updates, ?callable $markStage = null): void
     {
         $this->store->update($updates);
+        if ($markStage !== null) {
+            $markStage('firebase_update_ms');
+        }
         foreach (array_keys($updates) as $path) {
             if (str_starts_with($path, 'push_outbox/')) {
                 try {
@@ -26,6 +29,9 @@ class ChatService
                     report($e);
                 }
             }
+        }
+        if ($markStage !== null) {
+            $markStage('push_queue_submission_ms');
         }
     }
 
@@ -100,21 +106,31 @@ class ChatService
     public function room(string $id, ?string $uid = null, bool $send = false): array
     {
         abort_unless(preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $id), 404);
-        $state = $this->store->get("rooms/$id/state");
+        $state = $this->authorizeRoomState($this->store->get("rooms/$id/state"));
+        if ($uid !== null) {
+            $this->authorizeMember($state, $this->store->get("rooms/$id/members/$uid"), $send);
+        }
+
+        return $state;
+    }
+
+    private function authorizeRoomState(mixed $state): array
+    {
         abort_unless(is_array($state), 404, 'This chat room is unavailable.');
         // Watch rooms are deliberately excluded from ordinary chat expiry.
         $expired = ($state['room_type'] ?? '') === 'invite' && empty($state['content_type'])
             && empty($state['watch_active']) && (int) ($state['expires_at'] ?? PHP_INT_MAX) <= now()->valueOf();
         abort_unless(($state['active'] ?? false) && ! $expired, 410, 'This room has ended.');
-        if ($uid !== null) {
-            $member = $this->store->get("rooms/$id/members/$uid");
-            abort_unless(($member['active'] ?? false) === true, 403, 'You are not a member of this room.');
-            if ($send) {
-                abort_unless(($member['can_send'] ?? false) && ($state['can_send'] ?? false), 403, 'You cannot send messages in this room.');
-            }
-        }
 
         return $state;
+    }
+
+    private function authorizeMember(array $state, mixed $member, bool $send): void
+    {
+        abort_unless(($member['active'] ?? false) === true, 403, 'You are not a member of this room.');
+        if ($send) {
+            abort_unless(($member['can_send'] ?? false) && ($state['can_send'] ?? false), 403, 'You cannot send messages in this room.');
+        }
     }
 
     public function descriptor(string $id, string $uid): array
@@ -353,11 +369,19 @@ class ChatService
         $work = function () use ($actor, $room, $p, &$workStartedAt, &$stageStartedAt, $markStage) {
             $workStartedAt = $stageStartedAt = microtime(true);
             $uid = $actor['uid'];
-            $s = $this->room($room, $uid, true);
+            abort_unless(preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $room), 404);
+            $request = strtolower($p['request_id']);
+            $snapshot = $this->store->getMany([
+                'state' => "rooms/$room/state",
+                'member' => "rooms/$room/members/$uid",
+                'request' => "room_requests/$room/$uid/$request",
+            ]);
+            $markStage('send_preflight_reads_ms');
+            $s = $this->authorizeRoomState($snapshot['state']);
+            $this->authorizeMember($s, $snapshot['member'], true);
             $markStage('room_authorization_ms');
             abort_unless(! isset($p['room_id']) || $p['room_id'] === $room, 422, 'The selected chat room does not match this request.');
-            $request = strtolower($p['request_id']);
-            if ($id = $this->store->get("room_requests/$room/$uid/$request")) {
+            if ($id = $snapshot['request']) {
                 $message = $this->publicMessage($this->message($room, $id), $uid);
                 $markStage('idempotent_retry_ms');
 
@@ -421,8 +445,7 @@ class ChatService
             }
             $markStage('projection_build_ms');
             $response = $this->publicMessage($r, $uid);
-            $this->publish($u);
-            $markStage('firebase_update_and_queue_ms');
+            $this->publish($u, $markStage);
 
             return $response;
         };

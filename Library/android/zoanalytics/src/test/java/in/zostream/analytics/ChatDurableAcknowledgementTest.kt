@@ -28,6 +28,38 @@ class ChatDurableAcknowledgementTest {
             children[path] = onChild; return Closeable { children.remove(path) }
         }
     }
+    @Test fun failedLeaseRenewalRetriesWhileConsumerStaysRegistered() {
+        var attempts = 0
+        val lease = ChatFirebaseLeaseCoordinator.register("lease-retry-${System.nanoTime()}", "receiver", "r", { _, _, done ->
+            attempts++
+            if (attempts == 1) done(null, "Temporary connection failure")
+            else done(JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 60), null)
+        }, { _, _ -> })
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(2, attempts)
+        lease.close()
+    }
+
+    @Test fun canonicalMessageStillArrivesAfterSyncCursorAdvances() {
+        val source = Source()
+        val received = mutableListOf<String>()
+        val stream = ChatFirebaseStream(source, "receiver-${System.nanoTime()}", "r", 10, { true }, { path, _, done ->
+            done(if (path == "firebase/lease") JSONObject().put("room_projection_refreshed", true).put("refresh_after_seconds", 60)
+                else JSONObject().put("next_cursor", 20), null)
+        }, {}, { _, _ -> }, { row, _ -> received.add(row.getString("id")) })
+        stream.start()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(20L, stream.lastCursor)
+        val record = JSONObject().put("id", "11").put("room_id", "r").put("cursor", 11)
+            .put("sender_id", "bob").put("sender_name", "Bob").put("client_op_id", "op")
+            .put("body", "Hello").put("created_at_iso", "2026-12-04T00:00:00Z")
+        val callback = source.values.getValue("chat_v1/rooms/r/messages")
+        callback(JSONObject().put("11", record))
+        callback(JSONObject().put("11", record))
+        assertEquals(listOf("11"), received)
+        stream.close()
+    }
+
     @Test fun directAndSharedCreateWaitForCommitWithoutAnotherSync() {
         val source = Source(); var requests = 0
         val pending = mutableListOf<Pair<ChatDurableSyncBatch, (Boolean) -> Unit>>()

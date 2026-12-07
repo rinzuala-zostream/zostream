@@ -73,7 +73,7 @@ internal object ChatFirebaseLeaseCoordinator {
                     val delay = session.retrySeconds
                     session.retrySeconds = (session.retrySeconds * 2).coerceAtMost(30)
                     session.members.values.toList().forEach { it.update(null, error) }
-                    val timer = Runnable { synchronized(this) { if (sessions[session.owner] === session) refresh(session) } }
+                    val timer = Runnable { synchronized(this) { if (sessions[session.owner] === session) { session.timer = null; refresh(session) } } }
                     val jitteredDelay = (delay * 1_000.0 * kotlin.random.Random.nextDouble(0.8, 1.2)).toLong().coerceAtMost(30_000L)
                     session.timer = timer; session.handler.postDelayed(timer, jitteredDelay)
                     return@request
@@ -212,6 +212,9 @@ internal class ChatFirebaseStream(
             }
         }, denied)
         if (scope != null) {
+            // Sync metadata can advance before this independent Firebase callback.
+            // Filter replay against the attachment boundary, then deduplicate IDs.
+            val messageStartCursor = cursor
             val coverage = messageCoverage?.invoke() ?: (false to null)
             observations += source.observeMessages("chat_v1/rooms/$scope/messages", 30, coverage.first, coverage.second, { snapshot ->
             if (valid(run)) {
@@ -219,7 +222,7 @@ internal class ChatFirebaseStream(
                 snapshot.keys().forEach { key ->
                     val record = snapshot.optJSONObject(key) ?: return@forEach
                     val id = record.optString("id")
-                    if (id.isBlank() || id == "null" || record.optLong("cursor") <= cursor || !deliveredMessages.add(id)) return@forEach
+                    if (id.isBlank() || id == "null" || record.optLong("cursor") <= messageStartCursor || !deliveredMessages.add(id)) return@forEach
                     liveMessage(record)?.let { item ->
                         observedCanonicalCursor = maxOf(observedCanonicalCursor, record.optLong("cursor"))
                         message(item, false)

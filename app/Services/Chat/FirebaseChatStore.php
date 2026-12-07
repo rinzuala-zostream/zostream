@@ -2,14 +2,23 @@
 
 namespace App\Services\Chat;
 
+use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Handler\CurlMultiHandler;
+use GuzzleHttp\Promise\Utils;
+use GuzzleHttp\Psr7\Uri;
 use Kreait\Firebase\Contract\Database;
 use Kreait\Firebase\Database\Transaction;
 use Kreait\Firebase\Factory;
+use Kreait\Firebase\Http\HttpClientOptions;
 use RuntimeException;
 
 class FirebaseChatStore
 {
     private ?Database $database = null;
+
+    private ?Factory $firebaseFactory = null;
+
+    private ?ClientInterface $readClient = null;
 
     private function factory(): Factory
     {
@@ -31,7 +40,17 @@ class FirebaseChatStore
             return (new Factory)->withProjectId($projectId);
         }
 
-        return (new Factory)->withServiceAccount((string) config('firebase.credentials'));
+        if ($this->firebaseFactory !== null) {
+            return $this->firebaseFactory;
+        }
+        $factory = (new Factory)->withServiceAccount((string) config('firebase.credentials'));
+        if (extension_loaded('curl')) {
+            // Share connections between concurrent reads and SDK transactions/writes.
+            $factory = $factory->withHttpClientOptions(HttpClientOptions::default()
+                ->withGuzzleConfigOption('handler', new CurlMultiHandler));
+        }
+
+        return $this->firebaseFactory = $factory;
     }
 
     private function database(): Database
@@ -43,6 +62,40 @@ class FirebaseChatStore
     public function get(string $path): mixed
     {
         return $this->database()->getReference('chat_v1/'.$path)->getValue();
+    }
+
+    /** Read independent leaves concurrently, without downloading their common parent. */
+    public function getMany(array $paths): array
+    {
+        if ($paths === []) {
+            return [];
+        }
+        // Keep emulator validation and routing in the established SDK get path.
+        if (trim((string) getenv('FIREBASE_DATABASE_EMULATOR_HOST')) !== '' || ! extension_loaded('curl')) {
+            return array_map(fn (string $path) => $this->get($path), $paths);
+        }
+
+        $client = $this->parallelReadClient();
+        $base = new Uri((string) config('firebase.database_url'));
+        $requests = [];
+        foreach ($paths as $key => $path) {
+            $uri = $base->withPath('/chat_v1/'.trim($path, '/').'.json');
+            $requests[$key] = $client->requestAsync('GET', $uri);
+        }
+        // A failed leaf fails the entire read; never authorize against partial data.
+        $responses = Utils::unwrap($requests);
+        $values = [];
+        foreach ($responses as $key => $response) {
+            $values[$key] = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        }
+
+        return $values;
+    }
+
+    protected function parallelReadClient(): ClientInterface
+    {
+        // The same factory shares the SDK's credential/token cache with normal writes.
+        return $this->readClient ??= $this->factory()->createApiClient();
     }
 
     public function update(array $values): void

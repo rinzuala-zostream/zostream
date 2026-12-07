@@ -14,6 +14,10 @@ RTDB rules allow an active member with a valid chat lease to read that room's ca
 
 ## Messages and sync
 
+The standard server send path reads room state, the sender's membership and the request deduplication entry concurrently under the existing room lock. These are fresh, narrow reads; no authorization data is cached and no room transcript or full room parent is downloaded for preflight. Authorization and route/body validation still run before a duplicate receipt can be returned. The Firebase factory shares its OAuth cache and cURL connection pool between these reads and subsequent SDK transactions/writes. PHP cURL enables concurrency; hosts without cURL and disposable emulators retain sequential SDK reads.
+
+Slow-send logs (at least 1,000 ms) now expose `send_preflight_reads_ms`, `firebase_update_ms` and `push_queue_submission_ms` separately, alongside cursor/projection/lock timings. `room_authorization_ms` now measures validation after the preflight reads; compare total/preflight timings rather than the old authorization field alone. Deploy `app/Services/Chat/ChatService.php` and `app/Services/Chat/FirebaseChatStore.php` together. This server optimization needs no new environment flag, database migration or mobile protocol change. Production latency must be measured after deployment; local transport tests do not establish VPS timing.
+
 Global, movie and episode rooms use `POST rooms/join`. Private rooms require an accepted invitation and use `POST invite-rooms/{room}/join`. A removed member cannot reactivate themselves by joining again.
 
 `POST rooms/{room}/messages` accepts `room_id`, `body` (1,000 characters), UUID `request_id`, `spoiler`, and optional `reply_to_id`, movie suggestion ID, room invitation ID or movie moment. Current Android and iOS clients send `room_id` in the body; when present, the backend first authorizes the sender for the route room, then rejects a body/route mismatch. Sender identity comes from the authenticated SQL row. Reply targets must exist in the same room; movie suggestion fields are resolved from the published catalog; moments must match the room's title.
