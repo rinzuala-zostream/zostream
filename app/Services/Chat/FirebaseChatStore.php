@@ -64,6 +64,14 @@ class FirebaseChatStore
         return $this->database()->getReference('chat_v1/'.$path)->getValue();
     }
 
+    /** Enumerate immediate children without downloading their contents. */
+    public function childKeys(string $path): array
+    {
+        $children = $this->database()->getReference('chat_v1/'.$path)->shallow()->getValue();
+
+        return is_array($children) ? array_map('strval', array_keys($children)) : [];
+    }
+
     /** Read independent leaves concurrently, without downloading their common parent. */
     public function getMany(array $paths): array
     {

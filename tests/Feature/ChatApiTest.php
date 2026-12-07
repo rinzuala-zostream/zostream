@@ -40,6 +40,11 @@ class MemoryChatStore extends FirebaseChatStore
         return data_get($this->data, str_replace('/', '.', $path));
     }
 
+    public function childKeys(string $path): array
+    {
+        return array_map('strval', array_keys(data_get($this->data, str_replace('/', '.', $path)) ?? []));
+    }
+
     public function getMany(array $paths): array
     {
         $this->readBatches[] = $paths;
@@ -444,6 +449,33 @@ class ChatApiTest extends TestCase
         $this->assertSame((int) $second, $state['read_cursor'], 'An older device acknowledgement cannot lower the read cursor.');
         $this->assertSame($readAt, $state['read_at']);
         $this->assertGreaterThan($revision, $state['revision']);
+    }
+
+    public function test_chat_token_records_usage_before_granting_firebase_access(): void
+    {
+        Schema::table('session_tokens', function (Blueprint $table): void {
+            $table->boolean('chat_access_issued')->default(false);
+        });
+        $this->asUser('alice')->postJson('/api/v2/chat/firebase/token')->assertOk();
+        $this->assertTrue(SessionTokenModel::where('user_id', 'alice')->first()->chat_access_issued);
+        $this->assertFalse(SessionTokenModel::where('user_id', 'bob')->first()->chat_access_issued);
+    }
+
+    public function test_publication_notification_jobs_dispatch_pushes_without_scheduled_scans(): void
+    {
+        $this->store->update([
+            'rooms/private/state' => ['room_type' => 'invite'],
+            'rooms/private/members/alice' => ['active' => true],
+            'rooms/private/members/bob' => ['active' => true],
+            'rooms/private/messages/7' => ['sender_name' => 'Alice', 'body' => 'Hello'],
+            'publication_outbox/private/7' => ['status' => 'pending', 'sender_id' => 'alice'],
+        ]);
+        $job = new \App\Jobs\PromoteChatPublication('private', '7');
+        $job->handle(app(ChatService::class));
+        $job->handle(app(ChatService::class));
+        \Illuminate\Support\Facades\Bus::assertDispatchedTimes(DeliverChatPush::class, 1);
+        $this->assertSame('queued', $this->store->get('publication_outbox/private/7/status'));
+        $this->assertNotContains('publication_outbox', $this->store->gets);
     }
 
     public function test_realtime_unread_feature_gate_preserves_legacy_contract(): void

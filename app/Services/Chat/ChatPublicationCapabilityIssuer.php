@@ -33,6 +33,7 @@ final class ChatPublicationCapabilityIssuer
         abort_unless($session && $session->access_expires_at?->isFuture()
             && ! in_array($session->revocation_state, ['revoking', 'revoked'], true), 401, 'Active session required.');
         abort_unless($session->device_id !== null && $session->device_id !== '', 401, 'Active device required.');
+        app(ChatSessionRevocationService::class)->recordChatAccess($session);
 
         $device = Devices::query()->where('user_id', $actor)
             ->where('device_token', $session->device_id)->first();

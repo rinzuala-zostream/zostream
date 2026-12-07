@@ -25,6 +25,7 @@ class SessionTokenModel extends Model
         'access_expires_at' => 'datetime',
         'refresh_expires_at' => 'datetime',
         'revoked_at' => 'datetime',
+        'chat_access_issued' => 'boolean',
     ];
 
     public static function digest(string $token): string

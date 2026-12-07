@@ -47,7 +47,10 @@ final class ChatAtomicPublicationService
         }
         $root = "chat_v1/rooms/$room";
         $known = $pub->getReference("chat_v1/room_requests/$room/{$actor['uid']}/$request")->getValue();
-        if ($known !== null) return $this->chat->publicMessage($pub->getReference("$root/messages/$known")->getValue(), $actor['uid']);
+        if ($known !== null) {
+            \App\Jobs\PromoteChatPublication::dispatch($room, (string) $known);
+            return $this->chat->publicMessage($pub->getReference("$root/messages/$known")->getValue(), $actor['uid']);
+        }
         $leaseRef = $coord->getReference("$root/publication_lease");
         $lease = null;
         $deadline = microtime(true) + 6.0;
@@ -82,10 +85,14 @@ final class ChatAtomicPublicationService
             $key = static fn (int $n): string => str_pad((string) $n, 20, '0', STR_PAD_LEFT);
             $patch = ["chat_v1/room_message_index/$room/{$key($cursor)}"=>['sender_id'=>$actor['uid'],'deleted'=>false],"$root/messages/$id"=>$message,"chat_v1/room_requests/$room/{$actor['uid']}/$request"=>$id,"chat_v1/request_commits/$room/{$actor['uid']}/$request"=>$common,"$root/publication"=>['version'=>$version,'expected_version'=>$old['version'],'cursor'=>$cursor,'message_id'=>$id,'request_id'=>$request,'actor'=>$actor['uid'],'session'=>$bundle['publisher']['session'],'digest'=>$digest,'fence'=>$lease['fence'],'unread_seq'=>$unread,'change_seq'=>$change,'unread_key'=>$key($unread),'change_key'=>$key($cursor)],"$root/state/publication_version"=>$version,"$root/last_message_id"=>$id,"$root/state/sync_cursor"=>$cursor,"$root/state/unread_event_cursor"=>$unread,"$root/state/change_event_cursor"=>$change,"$root/unread_events/{$key($unread)}"=>$common+['kind'=>'created','deleted'=>false,'cursor'=>$unread],"$root/change_events/{$key($cursor)}"=>$common+['kind'=>'created','cursor'=>$cursor,'sequence'=>$change,'revision'=>$cursor],"chat_v1/publication_outbox/$room/$id"=>$common+['status'=>'pending','kind'=>'room_notification','cursor'=>$cursor]];
             $pub->getReference()->update($patch);
+            \App\Jobs\PromoteChatPublication::dispatch($room, (string) $id);
             return $this->chat->publicMessage($message, $actor['uid']);
         } catch (Throwable $e) {
             $known = $pub->getReference("chat_v1/room_requests/$room/{$actor['uid']}/$request")->getValue();
-            if ($known !== null) return $this->chat->publicMessage($pub->getReference("$root/messages/$known")->getValue(), $actor['uid']);
+            if ($known !== null) {
+                \App\Jobs\PromoteChatPublication::dispatch($room, (string) $known);
+                return $this->chat->publicMessage($pub->getReference("$root/messages/$known")->getValue(), $actor['uid']);
+            }
             throw $e;
         }
     }

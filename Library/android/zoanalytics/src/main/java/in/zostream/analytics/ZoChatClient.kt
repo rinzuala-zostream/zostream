@@ -116,6 +116,10 @@ class ZoChatClient(
     private val reconcile = object : Runnable {
         override fun run() {
             if (closed) return
+            if (unreadChannels == null && roomVisible == false) {
+                main.postDelayed(this, 30_000)
+                return
+            }
             if (credentials()?.ownerKey != owner) { close(); return }
             room?.takeIf { unreadChannels == null && roomVisible != false }?.let {
                 if (controlToken != null && isConnected) reportVisibility(it.getString("room_id"), roomVisible ?: false)
@@ -457,6 +461,7 @@ class ZoChatClient(
         socket?.send(JSONObject().put("event", event).put("data", data).toString()) == true
 
     private fun subscribe() {
+        if (unreadChannels == null && roomVisible == false) return
         val id = socketId ?: return // A handshake already in flight will subscribe to the latest room.
         unreadChannels?.let { wanted ->
             val current = generation

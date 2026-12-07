@@ -151,6 +151,7 @@ class ChatController extends Controller
         $session = SessionTokenModel::find($r->attributes->get('auth_session_token_id'));
         abort_unless($session && $session->user_id === $actor['uid'] && $session->access_expires_at->isFuture()
             && ! in_array($session->revocation_state, ['revoking', 'revoked'], true), 401);
+        app(\App\Services\Chat\ChatSessionRevocationService::class)->recordChatAccess($session);
         $key = hash('sha256', (string) $session->getKey().':'.$session->device_id);
         $uid = $actor['uid'];
         $room = $r->validate(['active_room_id' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{1,80}$/D']])['active_room_id'] ?? null;

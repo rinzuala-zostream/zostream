@@ -48,11 +48,18 @@ class ChatService
      * This is intentionally a trusted-server step; restricted Firebase identities
      * never receive permission to write push_outbox directly.
      */
-    public function promotePublicationOutbox(int $limit = 100): int
+    public function promotePublicationOutbox(int $limit = 100, ?string $roomId = null, ?string $onlyMessageId = null): int
     {
         $promoted = 0;
-        foreach ($this->store->get('publication_outbox') ?? [] as $room => $records) {
-            if (! is_array($records)) continue;
+        if ($limit <= 0) return 0;
+        // Completed intents remain for audit. Never download that growing
+        // history on every maintenance tick; enumerate rooms shallowly and
+        // fetch only indexed pending records within the remaining batch size.
+        foreach ($roomId === null ? $this->store->childKeys('publication_outbox') : [$roomId] as $room) {
+            if ($promoted >= $limit) break;
+            $records = $onlyMessageId === null
+                ? $this->store->query("publication_outbox/$room", 'status', 'pending', 'pending', $limit - $promoted, true)
+                : [$onlyMessageId => $this->store->get("publication_outbox/$room/$onlyMessageId")];
             foreach ($records as $messageId => $item) {
                 if ($promoted >= $limit || ! is_array($item) || ($item['status'] ?? null) !== 'pending') continue;
                 $state = $this->store->get("rooms/$room/state") ?? [];
@@ -77,7 +84,7 @@ class ChatService
                 }
                 $this->store->update($updates);
                 foreach ($updates as $path => $_) if (str_starts_with($path, 'push_outbox/')) {
-                    try { AppJobsDeliverChatPush::dispatch(substr($path, strlen('push_outbox/'))); } catch (Throwable $e) { report($e); }
+                    try { \App\Jobs\DeliverChatPush::dispatch(substr($path, strlen('push_outbox/'))); } catch (\Throwable $e) { report($e); }
                 }
                 $promoted++;
             }

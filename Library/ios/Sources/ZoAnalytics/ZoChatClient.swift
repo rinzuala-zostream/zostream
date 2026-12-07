@@ -581,6 +581,7 @@ public final class ZoChatClient {
                 do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
                 guard let self, !self.closed else { return }
                 if self.credentials()?.ownerKey != self.owner { self.close(); return }
+                if self.unreadChannels == nil && self.roomVisible == false { continue }
                 let socketGeneration = self.generation
                 self.socket?.sendPing { [weak self] error in
                     if error != nil { Task { @MainActor in self?.reconnect(socketGeneration) } }
@@ -619,6 +620,7 @@ public final class ZoChatClient {
     }
 
     private func subscribe() {
+        if unreadChannels == nil && roomVisible == false { return }
         guard let socketId, let room else { return }
         let current = generation, revision = roomRevision
         subscriptionTask?.cancel()

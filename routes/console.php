@@ -68,7 +68,8 @@ Schedule::command('home:warm-monthly-top-ten')
 
 Schedule::command('channel-uploads:prune')->hourly()->withoutOverlapping();
 
-Schedule::command('chat:maintain')->everyMinute()->withoutOverlapping(5);
+// Chat notifications are queued by send requests. Room expiry is enforced by
+// room authorization. Do not poll RTDB when nobody is using chat.
 
 // Reconcile SQL revocations that were interrupted before Firebase projection.
 Schedule::call(fn () => app(\App\Services\Chat\ChatSessionRevocationService::class)->processPending())

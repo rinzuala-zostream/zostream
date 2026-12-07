@@ -17,8 +17,32 @@ final class ChatSessionRevocationService
         return hash('sha256', (string) $session->getKey().':'.$session->device_id);
     }
 
+    public function recordChatAccess(SessionTokenModel $session): void
+    {
+        if (! Schema::hasColumn('session_tokens', 'chat_access_issued')) return;
+        // Commit before Firebase I/O: an ambiguous Firebase response must not
+        // leave a potentially live grant classified as unused.
+        DB::transaction(function () use ($session): void {
+            $current = SessionTokenModel::whereKey($session->getKey())->lockForUpdate()->first();
+            abort_unless($current && ! in_array($current->revocation_state, ['revoking', 'revoked'], true), 401);
+            if (! $current->chat_access_issued) $current->forceFill(['chat_access_issued' => true])->save();
+        });
+    }
+
     public function revoke(SessionTokenModel $session, string $reason = 'logout', bool $dispatchRecovery = true): bool
     {
+        if (Schema::hasColumn('session_tokens', 'chat_access_issued')) {
+            $unused = DB::transaction(function () use ($session): bool {
+                $current = SessionTokenModel::whereKey($session->getKey())->lockForUpdate()->first();
+                if (! $current) return false;
+                if ($current->chat_access_issued) return false;
+                // A session that never requested chat access has nothing to
+                // revoke in RTDB. Serialize this decision against chat grants.
+                $current->delete();
+                return true;
+            });
+            if ($unused) return true;
+        }
         $binding = $this->binding($session);
         if (! Schema::hasColumn('session_tokens', 'revocation_state') || ! Schema::hasTable('chat_session_revocation_outbox')) {
             try { $this->store->update(["access/{$session->user_id}/$binding" => null]); return true; }
