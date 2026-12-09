@@ -1,4 +1,6 @@
 <script setup>
+import AdminDate from '../components/AdminDate.vue';
+import { formatAdminDate } from '../lib/adminDate';
 import { confirmAction } from '../lib/feedback';
 import QRCodeStyling from 'qr-code-styling';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -44,7 +46,7 @@ const ppvSelection = computed(() => {
         poster: season.poster || series.poster || episode.thumbnail, scope_label: `Season ${season.season_number} · Episode ${episode.episode_number} only` } : null;
 });
 const printHtml = computed(() => batch.value ? voucherDocument(batch.value, batch.value.codes, mobileIcon) : '');
-const formatDate = value => value ? new Date(value).toLocaleString() : '—';
+const formatDate = formatAdminDate;
 
 async function showPreview(mode) {
     const request = ++previewRequest;
@@ -306,7 +308,7 @@ onBeforeUnmount(() => {
                         <td><button class="history-label-button" :aria-expanded="expandedLabel === row.label" :aria-controls="`qr-label-${row.latest_id}`" @click="toggleDetails(row.label)"><span>{{ expandedLabel === row.label ? '▾' : '▸' }}</span><b>{{ row.label }}</b></button><small>{{ row.type_count > 1 ? 'Mixed access' : row.type === 'ppv' ? 'PPV' : 'Subscription' }} · {{ row.batch_count }} print batches</small></td>
                         <td><b>{{ row.code_count }}</b></td>
                         <td><div class="history-counts"><span v-if="row.available_count" class="is-available">{{ row.available_count }} available</span><span v-if="row.redeemed_count" class="is-redeemed">{{ row.redeemed_count }} used</span><span v-if="row.expired_count">{{ row.expired_count }} expired</span><span v-if="row.cancelled_count">{{ row.cancelled_count }} cancelled</span></div></td>
-                        <td>{{ formatDate(row.latest_at) }}</td>
+                        <td><AdminDate :value="row.latest_at" /></td>
                         <td><button class="admin-secondary" @click="toggleDetails(row.label)">{{ expandedLabel === row.label ? 'Hide list' : 'View list' }}</button> <button v-if="row.batch_count === 1 && row.single_count === 0" class="admin-secondary" :disabled="saving || rendering || printing" @click="openBatch(row.batch_id)">A4 PDF</button></td>
                     </tr>
                     <tr v-if="expandedLabel === row.label" class="history-detail-row"><td colspan="5">
@@ -315,7 +317,7 @@ onBeforeUnmount(() => {
                             <StatusPanel tone="error" :message="detailError" />
                             <div v-if="detailLoading" class="admin-loading">Loading card list…</div>
                             <div v-else class="admin-table-scroll"><table class="history-codes"><thead><tr><th>PDF No.</th><th>Access</th><th>Status</th><th>Expiry</th><th>Activation</th><th>Actions</th></tr></thead><tbody>
-                                <tr v-for="code in detailRows" :key="code.id"><td><b class="qr-reference">{{ code.qr_number || `#${String(code.id).padStart(4, '0')}` }}</b></td><td>{{ code.type === 'ppv' ? `PPV · ${code.content_type || 'movie'}` : 'Subscription' }}</td><td>{{ code.status }}</td><td>{{ formatDate(code.expires_at) }}</td><td><template v-if="code.redeemed_at">{{ code.redeemed_by }}<small>{{ code.result?.category_grant ? `Category · ${code.result.device_type}` : `Device #${code.device_id}` }} · {{ code.result?.action }} · {{ formatDate(code.redeemed_at) }}</small></template><span v-else>—</span></td><td><template v-if="code.status === 'available'"><button class="admin-secondary" @click="preview(code)">View QR</button> <button class="admin-secondary" :disabled="cancelling === code.id" @click="cancel(code)">Cancel</button> </template><button v-if="code.batch_id" class="admin-secondary" :disabled="saving || rendering || printing" @click="openBatch(code.batch_id)">PDF</button></td></tr>
+                                <tr v-for="code in detailRows" :key="code.id"><td><b class="qr-reference">{{ code.qr_number || `#${String(code.id).padStart(4, '0')}` }}</b></td><td>{{ code.type === 'ppv' ? `PPV · ${code.content_type || 'movie'}` : 'Subscription' }}</td><td>{{ code.status }}</td><td><AdminDate :value="code.expires_at" /></td><td><template v-if="code.redeemed_at">{{ code.redeemed_by }}<small>{{ code.result?.category_grant ? `Category · ${code.result.device_type}` : `Device #${code.device_id}` }} · {{ code.result?.action }} · {{ formatDate(code.redeemed_at) }}</small></template><span v-else>—</span></td><td><template v-if="code.status === 'available'"><button class="admin-secondary" @click="preview(code)">View QR</button> <button class="admin-secondary" :disabled="cancelling === code.id" @click="cancel(code)">Cancel</button> </template><button v-if="code.batch_id" class="admin-secondary" :disabled="saving || rendering || printing" @click="openBatch(code.batch_id)">PDF</button></td></tr>
                                 <tr v-if="!detailRows.length"><td colspan="6">No cards match this filter.</td></tr>
                             </tbody></table></div>
                             <div class="redemption-toolbar"><button class="admin-secondary" :disabled="detailPage <= 1 || detailLoading" @click="loadDetails(detailPage - 1)">Previous cards</button><span>{{ detailPage }} / {{ detailLastPage }}</span><button class="admin-secondary" :disabled="detailPage >= detailLastPage || detailLoading" @click="loadDetails(detailPage + 1)">Next cards</button></div>

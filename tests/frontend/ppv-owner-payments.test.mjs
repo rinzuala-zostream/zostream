@@ -297,3 +297,48 @@ test('PPV detail uses the same per-purchase cents as owner payments even when cu
         assert.match(text(shares()), /₹0.06/); assert.match(text(shares()), /₹0.04/);
     } finally { app.unmount(); globalThis.window = originalWindow; }
 });
+
+test('PPV purchase device filter refreshes page one and details show access, expiry and transaction data', async () => {
+    const originalWindow = globalThis.window;
+    globalThis.window = { location: { origin: 'https://example.test' }, dispatchEvent() {} };
+    const paths = [];
+    const rows = ['active', 'expired', 'unknown'].map((status, index) => ({
+        id: index + 1, source: 'current', user_id: 'viewer', movie_id: 'movie-one', device_type: 'tv',
+        amount: 80, currency: 'INR', transaction_id: `txn-${status}`, status: 'success', payment_gateway: 'razorpay',
+        payment_date: '2026-12-09T10:15:00Z',
+        user: { username: 'zoviewer', name: 'Zo Viewer', mail: 'viewer@example.test' },
+        access: { status, checked_at: new Date().toISOString(), expires_at: status === 'unknown' ? null : new Date(Date.now() + (status === 'active' ? 86400000 : -86400000)).toISOString() },
+    }));
+    globalThis.__ownerApi = async path => {
+        paths.push(path);
+        if (path.includes('/owner-payments?')) return { data: scheduled() };
+        if (path.includes('/purchases?')) return { data: { data: rows, current_page: 1, last_page: 1, total: 3 }, summary: { purchase_count: 3, total_amount: 240 } };
+        return { data: { item: { id: 'movie-one', title: 'PPV movie' }, purchase_content_ids: ['movie-one'] } };
+    };
+    const root = node('root'); const app = renderer.createApp(PpvDetail);
+    app.component('RouterLink', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) });
+    app.mount(root); await settle();
+    try {
+        const device = find(root, el => el.props.id === 'ppv-device');
+        device.props['onUpdate:modelValue']('tv'); await settle();
+        device.props.onChange(); await settle();
+        const query = new URL('https://example.test' + paths.filter(path => path.includes('/purchases?')).at(-1)).searchParams;
+        assert.equal(query.get('device_type'), 'tv'); assert.equal(query.get('page'), '1');
+        assert.equal(query.get('content_ids'), 'movie-one');
+        const purchaseTime = find(root, el => el.tag === 'time' && el.props.datetime === '2026-12-09T10:15:00.000Z');
+        assert.ok(purchaseTime); assert.match(text(purchaseTime), /09 Dec 2026/); assert.match(text(purchaseTime), /3:45 PM IST/);
+        for (const [index, label] of ['Rental active · Can still watch', 'Rental expired · Access ended', 'Access could not be confirmed'].entries()) {
+            const actions = [];
+            const visit = el => { if (el.tag === 'button' && text(el).trim() === 'View details') actions.push(el); el.children.forEach(visit); };
+            visit(root); actions[index].props.onClick(); await settle();
+            const dialog = find(root, el => el.tag === 'dialog' && el.props.class === 'ppv-purchase-dialog');
+            assert.ok(dialog.open); assert.match(text(dialog), new RegExp(label));
+            assert.match(text(dialog), /@zoviewer/); assert.match(text(dialog), new RegExp(`txn-${rows[index].access.status}`));
+            assert.match(text(dialog), /Access expires/); assert.match(text(dialog), /Time remaining/);
+            button(dialog, 'Done').props.onClick(); await settle();
+            assert.equal(find(root, el => el.tag === 'dialog' && el.props.class === 'ppv-purchase-dialog'), undefined);
+        }
+        button(root, 'Clear').props.onClick(); await settle();
+        assert.equal(new URL('https://example.test' + paths.filter(path => path.includes('/purchases?')).at(-1)).searchParams.get('device_type'), '');
+    } finally { app.unmount(); globalThis.window = originalWindow; }
+});

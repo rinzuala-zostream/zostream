@@ -88,6 +88,7 @@ class PpvOwnerPaymentsTest extends TestCase
                     $t->dateTime('payment_date')->nullable();
                 } else {
                     $t->string('platform')->nullable();
+                    $t->integer('rental_period')->nullable();
                     $t->string('payment_status')->default('captured');
                     $t->decimal('amount_paid')->default(100);
                     $t->dateTime('purchase_date')->nullable();
@@ -638,6 +639,50 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->getJson($url.'&user_id=nonexistent')->assertOk()
             ->assertJsonPath('data.summary.purchase_count', 0)->assertJsonPath('data.data.total', 0);
         $this->getJson($url)->assertOk()->assertJsonPath('data.summary.purchase_count', 3);
+    }
+
+    public function test_purchase_device_filter_applies_to_both_sources_totals_and_pagination(): void
+    {
+        $this->sale('2026-11-03', ['device_type' => 'tv']);
+        $this->sale('2026-11-04', ['device_type' => 'mobile']);
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'platform' => 'tv', 'amount_paid' => 80,
+            'purchase_date' => '2026-11-05', 'created_at' => '2026-11-05',
+            'ppv_pricing_snapshot' => $this->fixturePricingSnapshot()]);
+        $url = '/api/v4/admin/catalog/ppv/purchases?type=movie&id=movie-one&device_type=tv&per_page=1';
+        $this->getJson($url)->assertOk()->assertJsonPath('data.summary.purchase_count', 2)
+            ->assertJsonPath('data.summary.total_amount', 160)->assertJsonPath('data.summary.currency_totals.0.purchase_count', 2)
+            ->assertJsonPath('data.data.total', 2)->assertJsonPath('data.data.last_page', 2)
+            ->assertJsonPath('data.data.data.0.source', 'legacy')->assertJsonPath('data.data.data.0.device_type', 'tv');
+        $this->getJson($url.'&page=2')->assertOk()->assertJsonPath('data.data.data.0.source', 'current');
+        $this->getJson(str_replace('device_type=tv', 'device_type=desktop', $url))->assertOk()->assertJsonPath('data.data.total', 0);
+        $this->getJson(str_replace('device_type=tv', 'device_type=invalid', $url))->assertUnprocessable();
+    }
+
+    public function test_purchase_details_report_recorded_and_legacy_expiry_without_inventing_access(): void
+    {
+        DB::table('user')->insert(['uid' => 'viewer', 'username' => 'zoviewer', 'auth_phone' => '9876543210']);
+        $this->sale('2026-12-03', ['transaction_id' => 'active', 'device_type' => 'tv', 'expiry_date' => now()->addDay()]);
+        $this->sale('2026-12-02', ['transaction_id' => 'boundary', 'expiry_date' => now()]);
+        $this->sale('2026-12-01', ['transaction_id' => 'unknown']);
+        foreach ([['legacy-active', '2026-12-01', 7], ['legacy-expired', '2026-11-01', 7], ['legacy-unknown', '2026-12-01', null]] as [$transaction, $date, $days]) {
+            DB::table('ppv_payment')->insert(['movie_id' => '10', 'user_id' => 'viewer', 'payment_id' => $transaction,
+                'amount_paid' => 80, 'purchase_date' => $date, 'created_at' => $date, 'rental_period' => $days,
+                'ppv_pricing_snapshot' => $this->fixturePricingSnapshot()]);
+        }
+        $rows = collect($this->getJson('/api/v4/admin/catalog/ppv/purchases?type=movie&id=movie-one')->assertOk()->json('data.data.data'))->keyBy('transaction_id');
+        $this->assertSame('active', $rows['active']['access']['status']);
+        $this->assertSame(86400, $rows['active']['access']['remaining_seconds']);
+        $this->assertSame('expired', $rows['boundary']['access']['status']);
+        $this->assertSame(0, $rows['boundary']['access']['remaining_seconds']);
+        $this->assertSame('unknown', $rows['unknown']['access']['status']);
+        $this->assertNull($rows['unknown']['access']['expires_at']);
+        $this->assertSame('active', $rows['legacy-active']['access']['status']);
+        $this->assertSame(\Carbon\Carbon::parse('2026-12-08')->toIso8601String(), $rows['legacy-active']['access']['expires_at']);
+        $this->assertSame('expired', $rows['legacy-expired']['access']['status']);
+        $this->assertSame('unknown', $rows['legacy-unknown']['access']['status']);
+        $this->assertSame('zoviewer', $rows['active']['user']['username']);
+        $this->assertSame('9876543210', $rows['active']['user']['auth_phone']);
+        $this->assertArrayNotHasKey('ppv_pricing_snapshot', $rows['active']);
     }
 
     public function test_new_duplicate_does_not_erase_or_move_an_existing_owner_payment(): void

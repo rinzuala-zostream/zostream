@@ -1,4 +1,5 @@
 <script setup>
+import AdminDate from '../AdminDate.vue';
 import { formatAdminDate } from '../../lib/adminDate';
 import { money, formatBytes } from '../../lib/channels';
 import AdminIcon from '../AdminIcon.vue';
@@ -20,7 +21,7 @@ function value(row, column) {
         <template v-else>
             <div class="admin-table-scroll">
                 <table><thead><tr><th v-for="column in columns" :key="column.key" scope="col">{{ column.label }}</th><th v-if="$slots.actions" scope="col">Actions</th></tr></thead>
-                    <tbody><tr v-for="row in rows" :key="row.id"><td v-for="column in columns" :key="column.key"><slot :name="`cell-${column.key}`" :row="row" :value="value(row, column)"><span v-if="['status', 'is_active', 'is_verified'].includes(column.key)" class="channel-badge" :data-state="String(row[column.key])">{{ value(row, column) }}</span><span v-else>{{ value(row, column) }}</span></slot></td><td v-if="$slots.actions"><div class="channel-table-actions"><slot name="actions" :row="row" /></div></td></tr>
+                    <tbody><tr v-for="row in rows" :key="row.id"><td v-for="column in columns" :key="column.key"><slot :name="`cell-${column.key}`" :row="row" :value="value(row, column)"><span v-if="['status', 'is_active', 'is_verified'].includes(column.key)" class="channel-badge" :data-state="String(row[column.key])">{{ value(row, column) }}</span><AdminDate v-else-if="column.date" :value="column.key.split('.').reduce((data, key) => data?.[key], row)" /><span v-else>{{ value(row, column) }}</span></slot></td><td v-if="$slots.actions"><div class="channel-table-actions"><slot name="actions" :row="row" /></div></td></tr>
                     <tr v-if="!rows?.length"><td :colspan="columns.length + ($slots.actions ? 1 : 0)"><div class="channel-empty"><AdminIcon name="layers" /><strong>{{ emptyTitle }}</strong><p>{{ emptyDescription }}</p><slot name="empty" /></div></td></tr></tbody>
                 </table>
             </div>

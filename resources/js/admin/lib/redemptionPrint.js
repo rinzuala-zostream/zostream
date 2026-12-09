@@ -1,3 +1,5 @@
+import { formatAdminDate } from './adminDate.js';
+
 export const QR_CODES_PER_PAGE = 12;
 export const PPV_CODES_PER_PAGE = 8;
 
@@ -15,7 +17,7 @@ export function voucherDocument(batch, codes, logo = '') {
     const brand = (className = '') => `<div class="brand-lockup ${className}">${logo ? `<img class="brand-icon" src="${escape(logo)}" alt="Zo Stream mobile app logo" />` : ''}<div><b>Zo Stream</b><small>ENTERTAINMENT, YOURS.</small></div></div>`;
     const scope = batch.scope_label || 'Movie';
     const poster = batch.poster_url && /^(https?:\/\/|\/(?!\/)|data:image\/)/i.test(batch.poster_url) ? batch.poster_url : '';
-    const bottom = code => `${code.expires_at ? `<div class="validity">Claim by ${escape(new Date(code.expires_at).toLocaleDateString())}</div>` : ''}<div class="card-bottom"><span>${code.status === 'available' ? 'SINGLE USE' : escape(code.status).toUpperCase()}</span><span class="scan-hint">Scan in Zo Stream</span><b>#${escape(String(code.id).padStart(4, '0'))}</b></div>`;
+    const bottom = code => `${code.expires_at ? `<div class="validity">Claim by ${escape(formatAdminDate(code.expires_at))}</div>` : ''}<div class="card-bottom"><span>${code.status === 'available' ? 'SINGLE USE' : escape(code.status).toUpperCase()}</span><span class="scan-hint">Scan in Zo Stream</span><b>#${escape(String(code.id).padStart(4, '0'))}</b></div>`;
     const ppvCard = code => `<article class="voucher ppv-ticket ${code.status !== 'available' ? 'unavailable' : ''}">
         <div class="card-top">${brand('card-brand')}<strong>${escape((batch.content_type || 'movie').toUpperCase())} PASS</strong></div>
         <div class="ticket-body"><div class="ticket-poster">${poster ? `<img src="${escape(poster)}" alt="${escape(batch.series_title || title)} poster" />` : '<span>Zo Stream<br>PPV ACCESS</span>'}</div>

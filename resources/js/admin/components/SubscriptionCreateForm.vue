@@ -1,4 +1,5 @@
 <script setup>
+import { formatAdminDate } from '../lib/adminDate';
 import { computed, ref } from 'vue';
 import AdminIcon from './AdminIcon.vue';
 import UserLookup from './UserLookup.vue';
@@ -116,7 +117,7 @@ function toggle(plan) {
             <div class="summary-user"><span class="summary-label">Subscriber</span><strong>{{ model.user_id || 'Choose a subscriber' }}</strong></div>
             <div v-if="!selectedPlans.length" class="summary-empty"><AdminIcon name="layers" /><p>Your selected plans will appear here.</p></div>
             <ul v-else class="summary-plans"><li v-for="plan in selectedPlans" :key="plan.id"><div><strong>{{ plan.name }}</strong><small>{{ deviceTypeLabel(plan.device_type) }} · {{ plan.duration_days }} days</small></div><b>{{ money(model.amount === '' || model.amount == null ? plan.price : model.amount) }}</b></li></ul>
-            <dl class="summary-dates"><div><dt>Starts</dt><dd>{{ model.start_at || 'Default start date' }}</dd></div><div><dt>Ends</dt><dd>{{ model.end_at || 'Based on each plan' }}</dd></div></dl>
+            <dl class="summary-dates"><div><dt>Starts</dt><dd>{{ model.start_at ? formatAdminDate(model.start_at) : 'Default start date' }}</dd></div><div><dt>Ends</dt><dd>{{ model.end_at ? formatAdminDate(model.end_at) : 'Based on each plan' }}</dd></div></dl>
             <div class="summary-total"><span>Total payment<small>{{ selectedPlans.length }} {{ selectedPlans.length === 1 ? 'plan' : 'plans' }}</small></span><strong>{{ money(total) }}</strong></div>
             <p class="summary-note"><AdminIcon name="file" />Payment history is recorded for each selected plan.</p>
             <button type="submit" class="admin-primary create-button" :disabled="saving || !ready"><AdminIcon name="plus" />{{ saving ? 'Creating…' : selectedPlans.length > 1 ? `Create ${selectedPlans.length} subscriptions` : 'Create subscription' }}</button>

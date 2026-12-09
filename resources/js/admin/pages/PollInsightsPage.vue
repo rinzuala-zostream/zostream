@@ -1,10 +1,10 @@
 <script setup>
+import AdminDate from '../components/AdminDate.vue';
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import StatusPanel from '../components/StatusPanel.vue';
 import { api } from '../lib/api';
-import { formatAdminDate } from '../lib/adminDate';
 const route = useRoute(); const loading = ref(true); const error = ref(''); const results = ref({}); const voters = ref([]); const view = ref('results');
 const poll = computed(() => results.value.poll || {}); const total = computed(() => Number(results.value.total_votes || 0));
 const leadingOption = computed(() => [...(poll.value.options || [])].sort((a, b) => Number(b.votes_count || 0) - Number(a.votes_count || 0))[0] || null);
@@ -58,7 +58,7 @@ onMounted(load);
         <section v-else class="admin-panel admin-voter-list">
             <header><div><p>VOTER ACTIVITY</p><h2>Recent participation</h2><span>Latest voter records for this poll.</span></div><strong>{{ voters.length }} <small>shown</small></strong></header>
             <div v-if="voters.length" class="admin-table-scroll"><table><thead><tr><th>User</th><th>Selected answer</th><th>Voted at</th></tr></thead><tbody>
-                <tr v-for="vote in voters" :key="vote.id"><td><b>{{ vote.user?.name || vote.uid || vote.user_id || vote.user?.uid || 'Unknown user' }}</b><small>{{ vote.user?.mail || vote.user?.call || '' }}</small></td><td><span class="admin-poll-vote-answer">{{ vote.option?.option_text || vote.poll_option_id || '—' }}</span></td><td>{{ formatAdminDate(vote.created_at || vote.updated_at, true) }}</td></tr>
+                <tr v-for="vote in voters" :key="vote.id"><td><b>{{ vote.user?.name || vote.uid || vote.user_id || vote.user?.uid || 'Unknown user' }}</b><small>{{ vote.user?.mail || vote.user?.call || '' }}</small></td><td><span class="admin-poll-vote-answer">{{ vote.option?.option_text || vote.poll_option_id || '—' }}</span></td><td><AdminDate :value="vote.created_at || vote.updated_at" /></td></tr>
             </tbody></table></div>
             <p v-else class="admin-empty">No voters recorded yet. Voter activity will appear here after people participate.</p>
         </section>
