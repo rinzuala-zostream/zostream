@@ -142,7 +142,7 @@ class FCMNotificationController extends Controller
         // Keep the legacy key while supplying explicit movie fields to newer apps.
         // Support routing keys are commands, never movie IDs.
         $routingKey = $messageData['key'] ?? '';
-        $reserved = ['customer_support', 'chat_message', 'chat_activity', 'chat_invite'];
+        $reserved = ['customer_support'];
         if (! in_array($routingKey, $reserved, true) && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,190}$/D', $routingKey)) {
             $messageData['movie_id'] = $routingKey;
         } elseif ($routingKey === '' && ! empty($messageData['movie_id'])) {
@@ -172,11 +172,7 @@ class FCMNotificationController extends Controller
             ->withAndroidConfig([
                 'priority' => 'high',
                 'notification' => [
-                    'channel_id' => match ($routingKey) {
-                        'chat_message', 'chat_activity' => 'private_chat_messages',
-                        'chat_invite' => 'chat_invitations',
-                        default => 'zostream_notifications',
-                    },
+                    'channel_id' => 'zostream_notifications',
                     'notification_priority' => 'PRIORITY_HIGH',
                     'sound' => 'default',
                     'color' => '#f45342',
@@ -186,16 +182,6 @@ class FCMNotificationController extends Controller
 
         if ($messageData !== []) {
             $message = $message->withData($messageData);
-        }
-
-        if (in_array($routingKey, ['chat_message', 'chat_activity', 'chat_invite'], true)) {
-            // Match the outbox's lifetime rather than delivering days-old chat
-            // alerts when an offline device eventually reconnects.
-            $payload = $message->jsonSerialize();
-            $payload['android']['ttl'] = '3600s';
-            $payload['apns']['headers']['apns-expiration'] = (string) (time() + 3600);
-            $payload['webpush']['headers']['TTL'] = '3600';
-            $message = CloudMessage::fromArray($payload);
         }
 
         if (($messageData['type'] ?? null) === 'smart_engagement') {

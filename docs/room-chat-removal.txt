@@ -1,0 +1,62 @@
+Room chat retirement — 7 December 2026
+
+Source changes
+Room chat, private rooms/invitations, Watch Together, overlays, unread tracking,
+chat push jobs and publication transports are removed from the Laravel backend,
+Android/iOS clients, native desktop clients and shared analytics SDKs. Reverb and
+chat-only Firebase Auth/test dependencies are removed. Web/TV apps had no room
+chat implementation. WhatsApp support, ordinary push, QR workflows, playback and
+analytics remain available.
+
+Account/device/session revocation now uses App\Services\SessionRevocationService
+and SQL deletion. Logout still stops device playback and preserves entitlement.
+Historical schema migrations remain so deployed migration records stay valid.
+The new removal migration deletes the chat revocation outbox and issued-access
+flag, removes only retired job classes from shared SQL queues, and deletes
+previously denied sessions rather than restoring them.
+
+Updated apps remove their own retired chat databases/preferences at startup.
+Installed older apps are not changed until an updated binary reaches the device.
+
+Live cleanup
+No deployed API, SQL records or Firebase data/rules were changed in this session.
+Read-only verification reached Firebase. SQL was unavailable (PDO driver code
+2002) through the configured local connection and a localhost TCP probe. The
+backend deployment host was not supplied. Do not claim production removal until
+the following rollout is performed on the actual backend host.
+
+1. Stop old API writers, queue workers and scheduler instances; deploy this code
+   and matching dependency lockfiles to every backend instance. Keep old writers
+   stopped until cleanup finishes; Admin SDK writes bypass Firebase rules.
+2. With the intended environment configured, verify both services:
+       php scripts/retire-room-chat-data.php
+3. Run cleanup from the retired backend's host with a new private backup path:
+       php scripts/retire-room-chat-data.php --execute --backend-retired --backup-dir=/secure/new-room-chat-retirement-export
+   The script exports the affected Firebase nodes/rules and SQL rows before
+   changes, changes only deployed chat/probe rules to deny access, deletes the
+   retired Firebase nodes, checks they remain absent, and runs only the forward
+   removal migration. It refuses unsupported external queue drivers; their
+   retired serialized jobs must be removed through the queue owner's tooling.
+   QR/config/update branches and shared jobs/tables are retained. Export files
+   are private recovery artifacts and need the normal backup retention policy.
+4. Restart the new backend/queue/scheduler processes. Distribute updated clients.
+   Verify removed endpoints, absent Firebase nodes/schema, account logout/device
+   removal, playback, ordinary notifications and QR login/payment.
+
+Validation
+Android compilation and selected notification-routing/playlist tests passed.
+iOS Simulator build and notification-routing checks passed.
+macOS executable build and 2 focused player/profile tests passed.
+The Apple analytics SDK suite passed all 9 tests.
+147 backend tests completed without failures (2217 assertions; PHP 8.5 emitted
+deprecations). The earlier NewEpisodeNotification fixture failed because its
+SQLite episodes table lacks ppv_gst_enabled, unrelated to notification routing.
+The full macOS suite recorded catalog-filter, AppKit activation/carousel and
+media/seek failures, then stalled and was interrupted; it is not a clean suite.
+Windows source/XAML references were checked, but WinUI compilation requires a
+Windows build environment and was not run here.
+
+Source snapshots and detailed logs:
+/private/tmp/zo-stream-chat-removal-2026-12-07/
+Existing unrelated PPV/player edits in Android/iOS were retained. Removed local
+chat edits are included in source-before-removal.tar.gz.

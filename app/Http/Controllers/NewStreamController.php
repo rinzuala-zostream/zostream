@@ -18,7 +18,7 @@ use App\Models\New\Devices;
 use App\Models\New\ActiveStream;
 use App\Models\New\StreamEvent;
 use App\Models\SessionTokenModel;
-use App\Services\Chat\ChatSessionRevocationService;
+use App\Services\SessionRevocationService;
 use Log;
 
 class NewStreamController extends Controller
@@ -30,16 +30,16 @@ class NewStreamController extends Controller
     public $hlsFolderController;
     public $watchPositionController;
     public $adServingController;
-    private ?ChatSessionRevocationService $chatRevocations = null;
+    private ?SessionRevocationService $sessionRevocations = null;
 
-    public function __construct(HlsFolderController $hlsFolderController, MovieController $movieController, WatchPositionController $watchPositionController, AdServingController $adServingController, ?ChatSessionRevocationService $chatRevocations = null)
+    public function __construct(HlsFolderController $hlsFolderController, MovieController $movieController, WatchPositionController $watchPositionController, AdServingController $adServingController, ?SessionRevocationService $sessionRevocations = null)
     {
         $this->streamTimeout = max(60, (int) config('playback.stream_timeout_seconds', 500));
         $this->hlsFolderController = $hlsFolderController;
         $this->movieController = $movieController;
         $this->watchPositionController = $watchPositionController;
         $this->adServingController = $adServingController;
-        $this->chatRevocations = $chatRevocations;
+        $this->sessionRevocations = $sessionRevocations;
     }
 
     // 🧩 Start streaming
@@ -1215,7 +1215,7 @@ class NewStreamController extends Controller
 
             if (!empty($deleted)) {
                 foreach ($sharedDevices as $sharedDevice) {
-                    ($this->chatRevocations ??= app(ChatSessionRevocationService::class))->revokeDevice($sharedDevice, 'subscription_replaced');
+                    ($this->sessionRevocations ??= app(SessionRevocationService::class))->revokeDevice($sharedDevice, 'subscription_replaced');
                     if (Schema::hasTable('session_tokens') && SessionTokenModel::where('device_id', $sharedDevice->device_token)->where('user_id', $sharedDevice->user_id)->exists()) {
                         throw new \RuntimeException('Device session revocation is pending; subscription replacement aborted.');
                     }

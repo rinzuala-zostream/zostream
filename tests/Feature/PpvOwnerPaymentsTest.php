@@ -608,6 +608,38 @@ class PpvOwnerPaymentsTest extends TestCase
         $this->assertSame(14000, $this->report()['totals'][0]['earned_cents']);
     }
 
+    public function test_purchase_search_filters_current_and_legacy_payments_by_uid_or_username(): void
+    {
+        DB::table('user')->insert(['uid' => 'viewer', 'username' => 'zoviewer']);
+        $this->sale('2026-11-03', ['transaction_id' => 'current-sale']);
+        DB::table('ppv_payment')->insert(['movie_id' => '10', 'user_id' => 'viewer', 'amount_paid' => 80,
+            'purchase_date' => '2026-11-04', 'created_at' => '2026-11-04', 'payment_id' => 'legacy-sale',
+            'ppv_pricing_snapshot' => $this->fixturePricingSnapshot()]);
+        $this->sale('2026-11-05', ['user_id' => 'someone-else', 'transaction_id' => 'other-sale']);
+        $url = '/api/v4/admin/catalog/ppv/purchases?type=movie&id=movie-one';
+
+        DB::enableQueryLog();
+        foreach (['viewer', '@zoviewer', 'zoview'] as $term) {
+            $response = $this->getJson($url.'&'.http_build_query(['user_id' => $term]))
+                ->assertOk()->assertJsonPath('data.summary.purchase_count', 2)
+                ->assertJsonPath('data.summary.total_amount', 160)
+                ->assertJsonPath('data.data.total', 2);
+            $this->assertEqualsCanonicalizing(['current', 'legacy'], array_column($response->json('data.data.data'), 'source'));
+            $this->assertSame(['viewer'], array_values(array_unique(array_column($response->json('data.data.data'), 'user_id'))));
+        }
+        // A column-to-column UID subquery fails on mixed legacy MySQL collations.
+        foreach (DB::getQueryLog() as $query) {
+            if (str_contains($query['query'], 'n_payment_histories') || str_contains($query['query'], 'ppv_payment')) {
+                $this->assertStringNotContainsString('from "user"', $query['query']);
+            }
+        }
+        DB::disableQueryLog();
+
+        $this->getJson($url.'&user_id=nonexistent')->assertOk()
+            ->assertJsonPath('data.summary.purchase_count', 0)->assertJsonPath('data.data.total', 0);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.summary.purchase_count', 3);
+    }
+
     public function test_new_duplicate_does_not_erase_or_move_an_existing_owner_payment(): void
     {
         DB::table('ppv_payment')->insert(['movie_id' => '10', 'amount_paid' => 80, 'purchase_date' => '2026-11-03',

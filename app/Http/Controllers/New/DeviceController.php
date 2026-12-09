@@ -8,7 +8,7 @@ use App\Models\New\Devices;
 use App\Models\New\ActiveStream;
 use App\Models\UserModel;
 use App\Models\SessionTokenModel;
-use App\Services\Chat\ChatSessionRevocationService;
+use App\Services\SessionRevocationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\Rule;
@@ -17,11 +17,11 @@ use Illuminate\Support\Facades\Schema;
 
 class DeviceController extends Controller
 {
-    public function __construct(private ?ChatSessionRevocationService $chatRevocations = null) {}
+    public function __construct(private ?SessionRevocationService $sessionRevocations = null) {}
 
-    private function chatRevocationService(): ChatSessionRevocationService
+    private function sessionRevocationService(): SessionRevocationService
     {
-        return $this->chatRevocations ??= app(ChatSessionRevocationService::class);
+        return $this->sessionRevocations ??= app(SessionRevocationService::class);
     }
 
     private const DEVICE_TYPES = ['mobile', 'browser', 'tv', 'desktop'];
@@ -139,7 +139,7 @@ class DeviceController extends Controller
         }
 
         foreach ($devices as $device) {
-            $this->chatRevocationService()->revokeDevice($device);
+            $this->sessionRevocationService()->revokeDevice($device);
         }
         if (Schema::hasTable('session_tokens') && SessionTokenModel::whereIn('device_id', $devices->pluck('device_token')->filter())
             ->whereIn('user_id', $devices->pluck('user_id')->unique())
@@ -224,7 +224,7 @@ class DeviceController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Device not found'], 404);
         }
 
-        $this->chatRevocationService()->revokeDevice($device);
+        $this->sessionRevocationService()->revokeDevice($device);
         if (Schema::hasTable('session_tokens') && SessionTokenModel::where('device_id', $device->device_token)
             ->where('user_id', $device->user_id)->exists()) {
             abort(503, 'Device revocation is pending; device was not deleted.');

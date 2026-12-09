@@ -95,12 +95,14 @@ class AdminPpvController extends Controller
         }
         $userId = trim((string) $request->query('user_id', ''));
         if ($userId !== '') {
-            $matchingUsers = UserModel::query()->select('uid')
-                ->where('username', 'like', '%'.ltrim($userId, '@').'%');
+            // Legacy user/payment UID columns can have different MySQL collations.
+            // Bind matching UIDs as values instead of comparing those columns in a subquery.
+            $matchingUsers = UserModel::query()
+                ->where('username', 'like', '%'.ltrim($userId, '@').'%')->pluck('uid');
             foreach ([$new, $legacy] as $payments) {
                 $payments->where(function ($query) use ($userId, $matchingUsers) {
                     $query->where('user_id', 'like', '%'.$userId.'%')
-                        ->orWhereIn('user_id', clone $matchingUsers);
+                        ->orWhereIn('user_id', $matchingUsers);
                 });
             }
         }

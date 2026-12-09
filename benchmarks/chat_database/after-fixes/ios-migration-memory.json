@@ -1,9 +1,0 @@
-{
-  "baseline_process_peak_rss_bytes" : 10403840,
-  "environment" : "macOS DEBUG actual actor importer; fixture generated in separate Python process; no message list constructed here",
-  "import_and_latest30_ms" : 23487.965833333419,
-  "increase_in_process_high_water_bytes" : 158597120,
-  "post_import_process_peak_rss_bytes" : 169000960,
-  "source_bytes" : 79326967,
-  "source_retained" : true
-}

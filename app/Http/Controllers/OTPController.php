@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Log;
 use Exception;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
-use App\Services\Chat\ChatSessionRevocationService;
+use App\Services\SessionRevocationService;
 
 class OTPController extends Controller
 {
@@ -28,18 +28,18 @@ class OTPController extends Controller
     private $whatsappController;
     private $tokenController;
     protected $deviceController;
-    private ?ChatSessionRevocationService $chatRevocations;
+    private ?SessionRevocationService $sessionRevocations;
 
     public function __construct(
         WhatsAppController $whatsappController,
         TokenController $tokenController,
         DeviceController $deviceController,
-        ?ChatSessionRevocationService $chatRevocations = null
+        ?SessionRevocationService $sessionRevocations = null
     ) {
         $this->whatsappController = $whatsappController;
         $this->tokenController = $tokenController;
         $this->deviceController = $deviceController;
-        $this->chatRevocations = $chatRevocations;
+        $this->sessionRevocations = $sessionRevocations;
     }
 
     /**
@@ -726,7 +726,7 @@ class OTPController extends Controller
     {
         $userId = (string) $user->uid;
 
-        $service = $this->chatRevocations ??= app(ChatSessionRevocationService::class);
+        $service = $this->sessionRevocations ??= app(SessionRevocationService::class);
         $service->revokeAccount($userId);
         if (SessionTokenModel::where('user_id', $userId)->exists()) {
             throw new \RuntimeException('Session revocation is pending; account deletion aborted.');

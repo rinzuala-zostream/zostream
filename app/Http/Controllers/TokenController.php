@@ -11,14 +11,14 @@ use App\Support\AdminAccess;
 use DB;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
-use App\Services\Chat\ChatSessionRevocationService;
+use App\Services\SessionRevocationService;
 
 class TokenController extends Controller
 {
     public function __construct(
         private readonly AdminAccess $adminAccess,
         private readonly IdleSessionMiddleware $idleSession,
-        private readonly ChatSessionRevocationService $revocations
+        private readonly SessionRevocationService $revocations
     ) {}
 
     /**
@@ -173,12 +173,6 @@ class TokenController extends Controller
                 'status' => 'error',
                 'message' => 'access_token is required'
             ], 422);
-        }
-
-        $recordId = SessionTokenModel::findByAccessToken($request->access_token)?->getKey();
-        $record = $recordId ? SessionTokenModel::find($recordId) : null;
-        if ($record && ! $this->revocations->revoke($record, 'logout')) {
-            return response()->json(['status' => 'error', 'message' => 'Session revocation is temporarily unavailable'], 503);
         }
 
         DB::transaction(function () use ($request) {
