@@ -358,6 +358,10 @@ Route::prefix('v4')
                     Route::get('/dashboard', [DashboardController::class, 'index']);
                     Route::get('/catalog/ppv', [\App\Http\Controllers\Api\V4\AdminPpvController::class, 'index']);
                     Route::get('/catalog/ppv/purchases', [\App\Http\Controllers\Api\V4\AdminPpvController::class, 'purchases']);
+                    Route::put('/catalog/ppv/purchases/{source}/{purchaseId}', [\App\Http\Controllers\Api\V4\AdminPpvController::class, 'updatePurchase'])
+                        ->whereIn('source', ['current', 'legacy'])->whereNumber('purchaseId');
+                    Route::delete('/catalog/ppv/purchases/{source}/{purchaseId}', [\App\Http\Controllers\Api\V4\AdminPpvController::class, 'destroyPurchase'])
+                        ->whereIn('source', ['current', 'legacy'])->whereNumber('purchaseId');
                     Route::get('/catalog/ppv/owner-invoices/{invoiceId}/pdf', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'invoice'])->whereUuid('invoiceId');
                     Route::get('/catalog/ppv/{type}/{id}/owner-payments', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'index']);
                     Route::put('/catalog/ppv/{type}/{id}/owner-schedule', [\App\Http\Controllers\Api\V4\AdminPpvOwnerController::class, 'configure']);

@@ -140,9 +140,12 @@ class AdminPpvController extends Controller
         $rows = $currentRows->concat($legacyRows)->sortByDesc('created_at')->values()->slice($offset, $perPage)->values();
         $userColumns = array_intersect(['uid', 'name', 'username', 'mail', 'auth_phone', 'call'], DB::getSchemaBuilder()->getColumnListing('user'));
         $users = UserModel::query()->whereIn('uid', $rows->pluck('user_id')->filter()->unique())->get($userColumns)->keyBy('uid');
+        $movies = MovieModel::query()->whereIn('num', $rows->pluck('movie_id')->filter()->unique())->get(['num', 'title'])->keyBy('num');
         $checkedAt = now();
         $rows->each(function ($row) use ($users, $checkedAt): void {
             $row->setAttribute('user', $users->get($row->user_id));
+            $movie = $movies->get($row->movie_id);
+            $row->setAttribute('content', $movie ? ['id' => $movie->num, 'title' => $movie->title] : null);
             $expiry = $row->expiry_date;
             $start = null;
             if ($row->source === 'legacy' && $row->payment_date && (int) $row->rental_period >= 7) {
@@ -166,6 +169,54 @@ class AdminPpvController extends Controller
         ]);
 
         return response()->json(['status' => 'success', 'data' => $purchases, 'summary' => $summary]);
+    }
+
+    public function updatePurchase(Request $request, string $source, int $purchaseId): JsonResponse
+    {
+        $data = $request->validate([
+            'device_type' => 'nullable|string|in:mobile,browser,tv,desktop',
+            'expiry_date' => 'nullable|date',
+            'rental_period' => 'nullable|integer|min:0|max:3650',
+        ]);
+
+        if ($source === 'current') {
+            $purchase = $this->newPpvPayments()->find($purchaseId);
+            if (! $purchase) {
+                return response()->json(['status' => 'error', 'message' => 'PPV purchase not found.'], 404);
+            }
+            $purchase->device_type = $data['device_type'] ?? null;
+            if (array_key_exists('expiry_date', $data)) {
+                $purchase->expiry_date = $data['expiry_date'];
+            }
+        } else {
+            $purchase = $this->legacyPpvPayments()->find($purchaseId);
+            if (! $purchase) {
+                return response()->json(['status' => 'error', 'message' => 'PPV purchase not found.'], 404);
+            }
+            $purchase->platform = $data['device_type'] ?? null;
+            if (array_key_exists('rental_period', $data)) {
+                $purchase->rental_period = $data['rental_period'];
+            }
+        }
+
+        $purchase->save();
+
+        return response()->json(['status' => 'success', 'message' => 'PPV purchase updated.']);
+    }
+
+    public function destroyPurchase(string $source, int $purchaseId): JsonResponse
+    {
+        $purchase = $source === 'current'
+            ? $this->newPpvPayments()->find($purchaseId)
+            : $this->legacyPpvPayments()->find($purchaseId);
+
+        if (! $purchase) {
+            return response()->json(['status' => 'error', 'message' => 'PPV purchase not found.'], 404);
+        }
+
+        $purchase->delete();
+
+        return response()->json(['status' => 'success', 'message' => 'PPV purchase deleted.']);
     }
 
     public function show(string $type, string $id): JsonResponse
