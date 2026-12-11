@@ -140,12 +140,35 @@ class AdminPpvController extends Controller
         $rows = $currentRows->concat($legacyRows)->sortByDesc('created_at')->values()->slice($offset, $perPage)->values();
         $userColumns = array_intersect(['uid', 'name', 'username', 'mail', 'auth_phone', 'call'], DB::getSchemaBuilder()->getColumnListing('user'));
         $users = UserModel::query()->whereIn('uid', $rows->pluck('user_id')->filter()->unique())->get($userColumns)->keyBy('uid');
-        $movies = MovieModel::query()->whereIn('num', $rows->pluck('movie_id')->filter()->unique())->get(['num', 'title'])->keyBy('num');
+        $contentIds = $rows->pluck('movie_id')->filter()->map(fn ($id) => (string) $id)->unique()->values();
+        $directContent = collect();
+        $addContent = static function ($item, string $label) use ($directContent): void {
+            $content = ['id' => $item->num, 'title' => trim($label.' '.($item->title ?: ''))];
+            foreach ([$item->num, $item->id] as $key) {
+                if ($key !== null && $key !== '') {
+                    $directContent->put((string) $key, $content);
+                }
+            }
+        };
+        MovieModel::query()->where(fn ($query) => $query->whereIn('num', $contentIds)->orWhereIn('id', $contentIds))
+            ->get(['num', 'id', 'title'])->each(fn ($movie) => $addContent($movie, ''));
+        Season::query()->where(fn ($query) => $query->whereIn('num', $contentIds)->orWhereIn('id', $contentIds))
+            ->get(['num', 'id', 'title'])->each(fn ($season) => $addContent($season, 'Season:'));
+        $episodeIds = $contentIds->map(fn ($id) => str_contains($id, '_') ? str($id)->afterLast('_')->toString() : $id)->unique();
+        $episodes = Episode::query()->where(fn ($query) => $query->whereIn('num', $episodeIds)->orWhereIn('id', $episodeIds))
+            ->get(['num', 'id', 'title']);
+        $episodes->each(fn ($episode) => $addContent($episode, 'Episode:'));
+        $episodesById = $episodes->keyBy(fn ($episode) => (string) $episode->id);
         $checkedAt = now();
-        $rows->each(function ($row) use ($users, $movies, $checkedAt): void {
+        $rows->each(function ($row) use ($users, $directContent, $episodesById, $checkedAt): void {
             $row->setAttribute('user', $users->get($row->user_id));
-            $movie = $movies->get($row->movie_id);
-            $row->setAttribute('content', $movie ? ['id' => $movie->num, 'title' => $movie->title] : null);
+            $contentId = (string) $row->movie_id;
+            $content = $directContent->get($contentId);
+            if (! $content && str_contains($contentId, '_')) {
+                $episode = $episodesById->get(str($contentId)->afterLast('_')->toString());
+                $content = $episode ? ['id' => $episode->num, 'title' => 'Episode: '.$episode->title] : null;
+            }
+            $row->setAttribute('content', $content);
             $expiry = $row->expiry_date;
             $start = null;
             if ($row->source === 'legacy' && $row->payment_date && (int) $row->rental_period >= 7) {
