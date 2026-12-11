@@ -142,7 +142,7 @@ class AdminPpvController extends Controller
         $users = UserModel::query()->whereIn('uid', $rows->pluck('user_id')->filter()->unique())->get($userColumns)->keyBy('uid');
         $movies = MovieModel::query()->whereIn('num', $rows->pluck('movie_id')->filter()->unique())->get(['num', 'title'])->keyBy('num');
         $checkedAt = now();
-        $rows->each(function ($row) use ($users, $checkedAt): void {
+        $rows->each(function ($row) use ($users, $movies, $checkedAt): void {
             $row->setAttribute('user', $users->get($row->user_id));
             $movie = $movies->get($row->movie_id);
             $row->setAttribute('content', $movie ? ['id' => $movie->num, 'title' => $movie->title] : null);
