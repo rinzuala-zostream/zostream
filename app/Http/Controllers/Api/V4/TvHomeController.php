@@ -34,6 +34,20 @@ class TvHomeController extends Controller
             return V4Response::error('TV_CLIENT_REQUIRED', 'This endpoint is for Samsung and LG TV clients.', 403);
         }
 
+        // Query strings are always text. Normalize the explicit false/true
+        // value emitted by TV fetch clients before Laravel's boolean rule.
+        $rawAgeRestriction = $request->query('age_restriction');
+        if ($rawAgeRestriction !== null) {
+            $ageRestriction = filter_var(
+                $rawAgeRestriction,
+                FILTER_VALIDATE_BOOLEAN,
+                FILTER_NULL_ON_FAILURE
+            );
+            if ($ageRestriction !== null) {
+                $request->merge(['age_restriction' => $ageRestriction]);
+            }
+        }
+
         $request->merge([
             'content_mode' => strtolower(trim((string) $request->header('X-Mode', 'adult'))),
         ]);
