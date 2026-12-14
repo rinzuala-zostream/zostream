@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\V4\PlaybackController;
 use App\Http\Controllers\Api\V4\PollController as V4PollController;
 use App\Http\Controllers\Api\V4\QrSessionController as V4QrSessionController;
 use App\Http\Controllers\Api\V4\SupportController;
+use App\Http\Controllers\Api\V4\TvHomeController;
 use App\Http\Controllers\Api\V4\WebSessionController;
 use App\Http\Controllers\Api\V4\WhatsAppWebhookController;
 use App\Http\Controllers\FCMNotificationController;
@@ -203,6 +204,9 @@ Route::prefix('v4')
             Route::get('/recommendations/home', [HomeRecommendationController::class, 'home'])
                 ->middleware('throttle:30,1')
                 ->name('v4.recommendations.home');
+            Route::get('/tv/home', [TvHomeController::class, 'index'])
+                ->middleware('throttle:60,1')
+                ->name('v4.tv.home');
 
             Route::prefix('account')->group(function () {
                 Route::get('/mobile-profile', [\App\Http\Controllers\Api\V4\MobileProfileController::class, 'show']);

@@ -21,7 +21,8 @@ class HomeRecommendationService
         int $limit,
         string $contentMode = 'adult',
         bool $includeAgeRestricted = false,
-        ?array $requestedSections = null
+        ?array $requestedSections = null,
+        bool $includePpvSeasonMetadata = true
     ): array {
         $freshSeconds = max(0, (int) config('recommender.response_cache_fresh_seconds', 30));
         $staleSeconds = max($freshSeconds, (int) config('recommender.response_cache_stale_seconds', 300));
@@ -32,7 +33,8 @@ class HomeRecommendationService
                 $limit,
                 $contentMode,
                 $includeAgeRestricted,
-                $requestedSections
+                $requestedSections,
+                $includePpvSeasonMetadata
             );
         }
 
@@ -44,13 +46,14 @@ class HomeRecommendationService
         $model = (string) config('recommender.model');
         $modelVersion = is_file($model) ? (string) filemtime($model) : 'unavailable';
         $cacheKey = sprintf(
-            'recommendations:home-response:%s:%d:%s:%d:%s:%s',
+            'recommendations:home-response:%s:%d:%s:%d:%s:%s:%d',
             hash('sha256', $userId),
             $limit,
             $contentMode,
             (int) $includeAgeRestricted,
             $modelVersion,
-            hash('sha256', json_encode($sections, JSON_THROW_ON_ERROR))
+            hash('sha256', json_encode($sections, JSON_THROW_ON_ERROR)),
+            (int) $includePpvSeasonMetadata
         );
 
         try {
@@ -62,7 +65,8 @@ class HomeRecommendationService
                     $limit,
                     $contentMode,
                     $includeAgeRestricted,
-                    $requestedSections
+                    $requestedSections,
+                    $includePpvSeasonMetadata
                 ),
                 ['seconds' => 30]
             );
@@ -78,7 +82,8 @@ class HomeRecommendationService
                 $limit,
                 $contentMode,
                 $includeAgeRestricted,
-                $requestedSections
+                $requestedSections,
+                $includePpvSeasonMetadata
             );
         }
     }
@@ -88,7 +93,8 @@ class HomeRecommendationService
         int $limit,
         string $contentMode,
         bool $includeAgeRestricted,
-        ?array $requestedSections
+        ?array $requestedSections,
+        bool $includePpvSeasonMetadata
     ): array {
         $script = (string) config('recommender.script');
         $model = (string) config('recommender.model');
@@ -108,7 +114,7 @@ class HomeRecommendationService
         );
 
         if (! $needsAi) {
-            return $this->finalizePayload($this->liveOnlyPayload($live), $userId);
+            return $this->finalizePayload($this->liveOnlyPayload($live), $userId, $includePpvSeasonMetadata);
         }
 
         if (! is_file($script) || ! is_readable($script) || ! is_file($model) || ! is_readable($model)) {
@@ -117,7 +123,7 @@ class HomeRecommendationService
                 'model_readable' => is_file($model) && is_readable($model),
             ]);
 
-            return $this->finalizePayload($this->liveOnlyPayload($live), $userId);
+            return $this->finalizePayload($this->liveOnlyPayload($live), $userId, $includePpvSeasonMetadata);
         }
 
         $modelVersion = (string) filemtime($model);
@@ -152,21 +158,23 @@ class HomeRecommendationService
                 $payload[$section] = $items;
             }
 
-            return $this->finalizePayload($payload, $userId);
+            return $this->finalizePayload($payload, $userId, $includePpvSeasonMetadata);
         } catch (Throwable $exception) {
             Log::warning('Recommendation model execution failed; serving live sections only.', [
                 'exception' => $exception,
             ]);
 
-            return $this->finalizePayload($this->liveOnlyPayload($live), $userId);
+            return $this->finalizePayload($this->liveOnlyPayload($live), $userId, $includePpvSeasonMetadata);
         }
     }
 
-    private function finalizePayload(array $payload, string $userId): array
+    private function finalizePayload(array $payload, string $userId, bool $includePpvSeasonMetadata): array
     {
-        return $this->withPpvSeasonMetadata(
-            $this->liveSections->filterForUser($payload, $userId)
-        );
+        $payload = $this->liveSections->filterForUser($payload, $userId);
+
+        return $includePpvSeasonMetadata
+            ? $this->withPpvSeasonMetadata($payload)
+            : $payload;
     }
 
     /** Add season and PPV episode summaries to movie cards in the home payload. */
