@@ -26,6 +26,8 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('isp/*') ? route('isp.login') : null
         );
 
+        $middleware->appendToGroup('api', \App\Http\Middleware\HolidayFreeCatalog::class);
+
         // ✅ Register route middleware
         $middleware->alias([
             'api.key' => ApiKeyMiddleware::class,

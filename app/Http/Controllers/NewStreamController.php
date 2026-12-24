@@ -19,6 +19,7 @@ use App\Models\New\ActiveStream;
 use App\Models\New\StreamEvent;
 use App\Models\SessionTokenModel;
 use App\Services\SessionRevocationService;
+use App\Services\HolidayFreeAccess;
 use Log;
 
 class NewStreamController extends Controller
@@ -90,7 +91,8 @@ class NewStreamController extends Controller
         $resolvedContentId = (string) $movie->id;
 
         $isPPV = (bool) ($movie->isPayPerView ?? false);
-        $requiresSubscription = (bool) ($movie->isPremium ?? false) && !$isPPV;
+        $requiresSubscription = (bool) ($movie->isPremium ?? false) && !$isPPV
+            && !app(HolidayFreeAccess::class)->allows($movie);
 
         if (!$deviceToken || !$userId) {
             return response()->json([
@@ -337,6 +339,17 @@ class NewStreamController extends Controller
                     'code' => 'DEVICE_REVOKED',
                     'title' => 'Device Access Changed',
                     'message' => 'This device is no longer linked to your account.',
+                ], 403);
+            }
+
+            if ($device->status === 'blocked') {
+                DB::rollBack();
+
+                return response()->json([
+                    'status' => 'error',
+                    'code' => 'DEVICE_REVOKED',
+                    'title' => 'Device Access Changed',
+                    'message' => 'This device is blocked.',
                 ], 403);
             }
 
@@ -743,6 +756,18 @@ class NewStreamController extends Controller
                 && (string) $device->user_id !== (string) $request->input('auth_user_id')) $revoked = true;
             $requestDevice = $request->header('Device-Token') ?: $request->input('auth_device_id');
             if ($requestDevice && $device && ! hash_equals((string) $device->device_token, (string) $requestDevice)) $revoked = true;
+            // Free promotional sessions have no subscription attached. Re-read
+            // original content flags so cached client flags cannot extend the offer.
+            if (! $knownStream->subscription_id && $knownStream->content_type && ($knownStream->content_key || $knownStream->content_id)) {
+                $content = $this->findContent(
+                    $knownStream->content_type,
+                    (string) ($knownStream->content_key ?: $knownStream->content_id)
+                );
+                if (! $content || ($content->isPremium && ! $content->isPayPerView
+                    && ! app(HolidayFreeAccess::class)->allows($content))) {
+                    $revoked = true;
+                }
+            }
             if ($knownStream->subscription_id) {
                 $revoked = $revoked || ! $subscription || ! $subscription->isActive()
                     || ! $subscription->plan

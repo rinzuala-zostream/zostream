@@ -146,6 +146,7 @@ class V4PlaybackSecurityTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->travelBack();
         DB::purge('playback_testing');
         config(['database.default' => $this->originalConnection]);
 
@@ -1299,6 +1300,97 @@ class V4PlaybackSecurityTest extends TestCase
             $this->assertStringContainsString('unbound devices', $error->getMessage());
         }
         $this->assertDatabaseHas('n_devices', ['device_token' => 'switch-mobile', 'is_owner_device' => true]);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('holidayPlaybackCases')]
+    public function test_holiday_playback_and_cutoff(string $type, bool $expired, bool $ppv, bool $blocked, bool $seasonPpv, int $expected): void
+    {
+        config(['playback.holiday_free_enabled' => true]);
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-31 23:59:59', 'Asia/Kolkata'));
+        $flags = ['id' => 'holiday-content', 'isPremium' => true, 'isPayPerView' => $ppv, 'status' => 'Published'];
+        Schema::table('movie', function (Blueprint $table) {
+            $table->string('status')->nullable();
+            $table->boolean('isEnable')->default(true);
+        });
+        if ($type === 'episode') {
+            Schema::create('seasons', function (Blueprint $table) {
+                $table->increments('num');
+                $table->string('id');
+                $table->boolean('isPayPerView');
+            });
+            Schema::create('episodes', function (Blueprint $table) {
+                $table->increments('num');
+                $table->string('id');
+                $table->string('season_id');
+                $table->string('status');
+                $table->boolean('is_active')->default(true);
+                $table->boolean('isPremium');
+                $table->boolean('isPayPerView');
+            });
+            DB::table('seasons')->insert(['id' => 'holiday-season', 'isPayPerView' => $seasonPpv]);
+            $flags['season_id'] = 'holiday-season';
+        }
+        DB::table($type === 'movie' ? 'movie' : 'episodes')->insert($flags);
+        $device = $this->device('holiday-user', 'holiday-device', $blocked ? 'blocked' : 'inactive');
+        $subscriptionId = null;
+        if ($expired) {
+            $subscriptionId = Subscription::create([
+                'user_id' => 'holiday-user', 'plan_id' => 1,
+                'start_at' => now()->subDays(31), 'end_at' => now()->subDay(), 'is_active' => false,
+            ])->id;
+            $device->update(['subscription_id' => $subscriptionId]);
+        }
+        $movies = Mockery::mock(MovieController::class);
+        $watch = Mockery::mock(WatchPositionController::class);
+        $ads = Mockery::mock(\App\Http\Controllers\Api\V4\AdServingController::class);
+        if ($expected === 200) {
+            $movies->shouldReceive('getLink')->once()->andReturn(response()->json([
+                'status' => 'success', 'title' => 'Holiday', 'links' => ['url' => 'https://media.example.test/holiday.mpd'],
+            ]));
+            $watch->shouldReceive('getWatchPosition')->once()->andReturn(response()->json(['status' => 'success', 'watchPosition' => 0]));
+            $ads->shouldReceive('serve')->andReturn(response()->json(['success' => true, 'data' => null]));
+        } else {
+            $movies->shouldNotReceive('getLink');
+        }
+        $controller = new NewStreamController(Mockery::mock(HlsFolderController::class), $movies, $watch, $ads);
+        $request = Request::create('/stream/start', 'POST', [
+            'user_id' => 'holiday-user', 'auth_user_id' => 'holiday-user',
+            'subscription_id' => $subscriptionId, 'movie_id' => 'holiday-content',
+            'type' => $type, 'platform' => 'android', 'device_type' => 'mobile',
+        ]);
+        $request->headers->set('Device-Token', 'holiday-device');
+        $response = $controller->start($request);
+        $this->assertSame($expected, $response->getStatusCode(), $response->getContent());
+        $this->assertTrue((bool) DB::table($type === 'movie' ? 'movie' : 'episodes')->value('isPremium'));
+        if ($expected !== 200) {
+            $this->assertDatabaseCount('n_active_streams', 0);
+            return;
+        }
+        $stream = ActiveStream::firstOrFail();
+        $this->assertNull($stream->subscription_id);
+        $ping = Request::create('/stream/ping', 'POST', [
+            'auth_user_id' => 'holiday-user', 'auth_device_id' => 'holiday-device',
+            'stream_token' => $stream->stream_token,
+        ]);
+        $this->assertSame(200, $controller->ping($ping)->getStatusCode());
+        $this->travelTo(\Carbon\Carbon::parse('2027-01-01 00:00:00', 'Asia/Kolkata'));
+        $this->assertSame(403, $controller->ping($ping)->getStatusCode());
+        $this->assertGreaterThanOrEqual(400, $controller->start($request)->getStatusCode());
+    }
+
+    public static function holidayPlaybackCases(): array
+    {
+        return [
+            ['movie', false, false, false, false, 200],
+            ['movie', true, false, false, false, 200],
+            ['episode', false, false, false, false, 200],
+            ['episode', true, false, false, false, 200],
+            ['movie', false, true, false, false, 403],
+            ['episode', false, true, false, false, 403],
+            ['movie', false, false, true, false, 403],
+            ['episode', false, false, true, false, 403],
+            ['episode', false, false, false, true, 404],
+        ];
     }
 
     private function controller(?WatchPositionController $watchPositions = null): NewStreamController
