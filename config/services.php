@@ -99,6 +99,8 @@ return [
         'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
         'app_secret' => env('WHATSAPP_APP_SECRET'),
         'api_version' => env('WHATSAPP_API_VERSION', 'v22.0'),
+        'connect_timeout' => (float) env('WHATSAPP_CONNECT_TIMEOUT', 3),
+        'timeout' => (float) env('WHATSAPP_TIMEOUT', 10),
     ],
 
     'amazon_iap' => [

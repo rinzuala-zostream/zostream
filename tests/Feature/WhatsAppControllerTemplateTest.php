@@ -70,4 +70,24 @@ class WhatsAppControllerTemplateTest extends TestCase
             ];
         });
     }
+
+    public function test_delivery_uses_bounded_timeouts_and_does_not_retry_connection_failure(): void
+    {
+        config(['services.whatsapp.connect_timeout' => 2, 'services.whatsapp.timeout' => 7]);
+        $attempts = 0;
+        Http::fake(function ($request, array $options) use (&$attempts) {
+            $attempts++;
+            $this->assertSame(2.0, $options['connect_timeout']);
+            $this->assertSame(7.0, $options['timeout']);
+            throw new \Illuminate\Http\Client\ConnectionException('Upstream timed out');
+        });
+        try {
+            app(WhatsAppController::class)->send(new Request([
+                'to' => '919876543210', 'type' => 'text', 'message' => 'Test',
+            ]));
+            $this->fail('Connection failure must remain visible to the caller.');
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            $this->assertSame(1, $attempts);
+        }
+    }
 }

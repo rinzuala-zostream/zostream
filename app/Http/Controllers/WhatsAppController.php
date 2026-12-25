@@ -153,7 +153,12 @@ class WhatsAppController extends Controller
             ];
         }
 
-        $response = Http::withToken($token)->post($url, $payload);
+        // Bound synchronous OTP delivery without automatically resending a
+        // message whose delivery may already have been accepted upstream.
+        $response = Http::withToken($token)
+            ->connectTimeout(max(1, (float) config('services.whatsapp.connect_timeout', 3)))
+            ->timeout(max(1, (float) config('services.whatsapp.timeout', 10)))
+            ->post($url, $payload);
 
         if ($response->successful()) {
             return response()->json([

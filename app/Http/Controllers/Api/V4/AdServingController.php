@@ -6,12 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\HlsFolderController;
 use App\Services\PlanAdPolicy;
 use App\Support\Api\V4Response;
+use App\Support\Database\SchemaReadiness;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 
 class AdServingController extends Controller
 {
@@ -45,9 +45,7 @@ class AdServingController extends Controller
         }
 
         $now = now();
-        $hasLegacyAdUrl = Schema::hasTable('ads')
-            && Schema::hasColumn('ads', 'num')
-            && Schema::hasColumn('ads', 'ads_url');
+        $hasLegacyAdUrl = SchemaReadiness::hasColumns(['ads' => ['num', 'ads_url']]);
 
         try {
             $query = DB::table('ad_campaign_placements as assignment')
@@ -302,18 +300,6 @@ class AdServingController extends Controller
             'ad_placement_slots' => ['id', 'code', 'platform', 'is_active'],
         ];
 
-        foreach ($requiredColumns as $table => $columns) {
-            if (! Schema::hasTable($table)) {
-                return false;
-            }
-
-            foreach ($columns as $column) {
-                if (! Schema::hasColumn($table, $column)) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
+        return SchemaReadiness::hasColumns($requiredColumns);
     }
 }

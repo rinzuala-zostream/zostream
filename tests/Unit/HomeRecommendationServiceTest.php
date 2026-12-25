@@ -14,6 +14,57 @@ use Tests\TestCase;
 
 class HomeRecommendationServiceTest extends TestCase
 {
+    public function test_duplicate_cold_request_uses_live_sections_without_another_service_call(): void
+    {
+        config([
+            'recommender.response_cache_fresh_seconds' => 0,
+            'recommender.cache_seconds' => 300,
+            'recommender.script' => __FILE__, 'recommender.model' => __FILE__,
+            'recommender.service_url' => 'http://127.0.0.1:8765',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake();
+        $lock = Mockery::mock(\Illuminate\Contracts\Cache\Lock::class);
+        $lock->shouldReceive('get')->once()->andReturnFalse();
+        Cache::shouldReceive('get')->once()->andReturnNull();
+        Cache::shouldReceive('lock')->once()->andReturn($lock);
+        $live = Mockery::mock(LiveHomeSectionService::class);
+        $live->shouldReceive('snapshot')->once()->andReturn([
+            'signals' => [], 'sections' => ['trending_now' => []], 'version' => 'test',
+        ]);
+        $live->shouldReceive('filterForUser')->once()->andReturnUsing(fn (array $payload): array => $payload);
+        $result = (new HomeRecommendationService($live))->homepage('user', 11, 'adult', false, null, false);
+        $this->assertSame([], $result['trending_now']);
+        $this->assertSame([], $result['top_picks_for_you']);
+        Http::assertNothingSent();
+    }
+
+    public function test_service_failure_cooldown_is_shared_across_users_and_recovers(): void
+    {
+        Cache::flush();
+        config()->set('recommender.service_url', 'http://127.0.0.1:8765');
+        config()->set('recommender.service_retry_seconds', 10);
+        Http::preventStrayRequests();
+        Http::fake(['127.0.0.1:8765/*' => Http::sequence()
+            ->push([], 503)->push(['history_size' => 2])]);
+        $service = new HomeRecommendationService(Mockery::mock(LiveHomeSectionService::class));
+        $run = new \ReflectionMethod($service, 'run');
+        foreach (['first-user', 'second-user'] as $user) {
+            try {
+                $run->invoke($service, $user, 11, 'adult', false, '', '', []);
+                $this->fail('The failed service must trigger the live fallback.');
+            } catch (\Illuminate\Http\Client\RequestException|\RuntimeException) {
+                // Both callers use the existing live-only fallback in homepage().
+            }
+        }
+        Http::assertSentCount(1);
+        $this->travel(11)->seconds();
+        $result = $run->invoke($service, 'third-user', 11, 'kids', false, '', '', []);
+        $this->assertSame(2, $result['history_size']);
+        Http::assertSentCount(2);
+        $this->travelBack();
+    }
+
     public function test_persistent_service_receives_current_user_signals(): void
     {
         config()->set('recommender.service_url', 'http://127.0.0.1:8765');

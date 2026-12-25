@@ -8,12 +8,76 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class AnalyticsDashboardReportTest extends TestCase
 {
+    public function test_event_stats_cache_preserves_filters_unique_counts_and_expiry(): void
+    {
+        Cache::flush();
+        $db = DB::connection('analytics');
+        foreach (['one', 'one', 'two'] as $index => $user) {
+            $db->table('analytics_events')->insert([
+                'event_id' => 'event-'.$index, 'user_id' => $user,
+                'device_id' => 'device', 'app_session_id' => 'session',
+                'name' => 'app_opened', 'occurred_at' => '2026-10-06 06:00:00',
+                'platform' => $user === 'one' ? 'android' : 'ios', 'app_version' => '2.0',
+            ]);
+        }
+        $filters = [
+            'from_utc' => '2026-10-06 00:00:00', 'to_utc' => '2026-10-06 23:59:59',
+            'platform' => null, 'app_version' => null, 'user_id' => null,
+        ];
+        $method = new \ReflectionMethod(AnalyticsReportController::class, 'eventStats');
+        $controller = app(AnalyticsReportController::class);
+        $expected = [['name' => 'app_opened', 'count' => 3, 'unique_users' => 2]];
+        $this->assertSame($expected, $method->invoke($controller, $filters));
+        $db->enableQueryLog();
+        $db->flushQueryLog();
+        $this->assertSame($expected, $method->invoke($controller, $filters));
+        $this->assertSame([], $db->getQueryLog());
+        $this->assertSame([['name' => 'app_opened', 'count' => 2, 'unique_users' => 1]],
+            $method->invoke($controller, array_replace($filters, ['user_id' => 'one'])));
+        $this->assertSame([['name' => 'app_opened', 'count' => 1, 'unique_users' => 1]],
+            $method->invoke($controller, array_replace($filters, ['platform' => 'ios'])));
+        $db->table('analytics_events')->delete();
+        $this->assertSame($expected, $method->invoke($controller, $filters));
+        $this->travel(61)->seconds();
+        $this->assertSame([], $method->invoke($controller, $filters));
+        $this->travelBack();
+        $db->disableQueryLog();
+    }
+
+    public function test_event_report_refresh_contention_returns_retryable_error_without_scanning(): void
+    {
+        Cache::flush();
+        $lock = \Mockery::mock(\Illuminate\Contracts\Cache\Lock::class);
+        $lock->shouldReceive('block')->once()->andThrow(new \Illuminate\Contracts\Cache\LockTimeoutException);
+        Cache::shouldReceive('get')->once()->andReturnNull();
+        Cache::shouldReceive('lock')->once()->andReturn($lock);
+        $db = DB::connection('analytics');
+        $db->enableQueryLog();
+        $db->flushQueryLog();
+        try {
+            (new \ReflectionMethod(AnalyticsReportController::class, 'eventStats'))->invoke(
+                app(AnalyticsReportController::class), [
+                    'from_utc' => '2026-10-06', 'to_utc' => '2026-10-07',
+                    'platform' => null, 'app_version' => null, 'user_id' => null,
+                ]
+            );
+            $this->fail('A busy report must not start another scan.');
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $exception) {
+            $this->assertSame(503, $exception->getResponse()->getStatusCode());
+            $this->assertSame('5', $exception->getResponse()->headers->get('Retry-After'));
+            $this->assertSame([], $db->getQueryLog());
+        } finally {
+            $db->disableQueryLog();
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

@@ -6,9 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Support\Analytics\AnalyticsPresenceStore;
 use App\Support\Api\V4Response;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -707,6 +710,31 @@ class AnalyticsReportController extends Controller
     }
 
     private function eventStats(array $filters): array
+    {
+        $connection = DB::connection('analytics');
+        $key = 'analytics:event-stats:v1:'.hash('sha256', serialize([
+            $connection->getConfig(),
+            (string) $filters['from_utc'], (string) $filters['to_utc'],
+            $filters['platform'], $filters['app_version'], $filters['user_id'],
+        ]));
+        $cached = Cache::get($key);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        try {
+            // Only one worker scans the event history for an identical report.
+            return Cache::lock($key.':refresh', 300)->block(2, fn (): array =>
+                Cache::remember($key, 60, fn (): array => $this->queryEventStats($filters))
+            );
+        } catch (LockTimeoutException) {
+            $response = V4Response::error('REPORT_REFRESHING', 'This analytics report is being refreshed. Please retry shortly.', 503);
+            $response->headers->set('Retry-After', '5');
+            throw new HttpResponseException($response);
+        }
+    }
+
+    private function queryEventStats(array $filters): array
     {
         $query = DB::connection('analytics')->table('analytics_events')
             ->whereBetween('occurred_at', [$filters['from_utc'], $filters['to_utc']]);

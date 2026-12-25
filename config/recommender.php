@@ -11,6 +11,7 @@ $absolutePath = static function (?string $path, string $fallback): string {
 return [
     'service_url' => env('RECOMMENDER_SERVICE_URL', ''),
     'service_timeout_seconds' => (float) env('RECOMMENDER_SERVICE_TIMEOUT_SECONDS', 5),
+    'service_retry_seconds' => (int) env('RECOMMENDER_SERVICE_RETRY_SECONDS', 10),
     'python' => env(
         'RECOMMENDER_PYTHON',
         is_file(base_path('recommender/.venv/bin/python'))

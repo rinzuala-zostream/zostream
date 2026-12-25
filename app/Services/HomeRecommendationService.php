@@ -142,11 +142,23 @@ class HomeRecommendationService
             if ($cacheSeconds === 0) {
                 $payload = $this->run($userId, $limit, $contentMode, $includeAgeRestricted, $script, $model, $live['signals']);
             } else {
-                $payload = Cache::remember(
-                    $cacheKey,
-                    now()->addSeconds($cacheSeconds),
-                    fn (): array => $this->run($userId, $limit, $contentMode, $includeAgeRestricted, $script, $model, $live['signals'])
-                );
+                $payload = Cache::get($cacheKey);
+                if (! is_array($payload)) {
+                    $lockSeconds = (int) ceil(max(
+                        (float) config('recommender.service_timeout_seconds', 5),
+                        (float) config('recommender.timeout_seconds', 30)
+                    )) + 5;
+                    $payload = Cache::lock($cacheKey.':compute', $lockSeconds)->get(fn () =>
+                        Cache::remember(
+                            $cacheKey,
+                            now()->addSeconds($cacheSeconds),
+                            fn (): array => $this->run($userId, $limit, $contentMode, $includeAgeRestricted, $script, $model, $live['signals'])
+                        )
+                    );
+                    if (! is_array($payload)) {
+                        return $this->finalizePayload($this->liveOnlyPayload($live), $userId, $includePpvSeasonMetadata);
+                    }
+                }
             }
 
             $payload = $this->liveSections->filterAiSections(
@@ -288,21 +300,30 @@ class HomeRecommendationService
     ): array {
         $serviceUrl = (string) config('recommender.service_url', '');
         if ($serviceUrl !== '') {
+            $failureKey = 'recommendations:service-unavailable:v1:'.hash('sha256', $serviceUrl);
+            if (Cache::get($failureKey)) {
+                throw new RuntimeException('Recommendation service is in retry cooldown.');
+            }
             // A failed service uses the existing live-section fallback. Never
             // spawn one memory-heavy Python process per request during outages.
-            $response = Http::connectTimeout(1)
-                ->timeout(max(1, (float) config('recommender.service_timeout_seconds', 5)))
-                ->post(rtrim($serviceUrl, '/').'/homepage', [
-                    'user_id' => $userId,
-                    'limit' => $limit,
-                    'mode' => $contentMode,
-                    'include_age_restricted' => $includeAgeRestricted,
-                    'signals' => $signals,
-                ])
-                ->throw();
-            $payload = $response->json();
-            if (! is_array($payload) || ! isset($payload['history_size'])) {
-                throw new RuntimeException('Recommendation service returned an invalid payload.');
+            try {
+                $response = Http::connectTimeout(1)
+                    ->timeout(max(1, (float) config('recommender.service_timeout_seconds', 5)))
+                    ->post(rtrim($serviceUrl, '/').'/homepage', [
+                        'user_id' => $userId,
+                        'limit' => $limit,
+                        'mode' => $contentMode,
+                        'include_age_restricted' => $includeAgeRestricted,
+                        'signals' => $signals,
+                    ])
+                    ->throw();
+                $payload = $response->json();
+                if (! is_array($payload) || ! isset($payload['history_size'])) {
+                    throw new RuntimeException('Recommendation service returned an invalid payload.');
+                }
+            } catch (Throwable $exception) {
+                Cache::put($failureKey, true, max(1, (int) config('recommender.service_retry_seconds', 10)));
+                throw $exception;
             }
 
             return $payload;
