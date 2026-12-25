@@ -99,3 +99,34 @@ contention, analytics filter isolation/expiry and simulated lock contention,
 WhatsApp timeout options/no automatic retry, ingestion, and recommendation
 controller behavior. Production Redis multi-process locking and MySQL query
 performance were not exercised by these SQLite/array-cache tests.
+
+## Follow-up: complete dashboard aggregates
+
+The subsequent production trace at 14:22:51 still sampled the overview query
+that extracts many playback JSON fields and calculates sums and averages. The
+initial event-summary cache did not cover this query. The next change caches the
+complete overview and quality response bodies for 60 seconds, using the same
+refresh-lock behavior. The outer lock is acquired before any report SQL starts;
+concurrent identical requests therefore cannot repeat the overview's other
+aggregates before reaching the event-summary lock.
+
+Keys include all validated filters (including content type, timezone and UTC
+bounds) and both analytics and catalog connection configurations. Request
+validation and route authentication/authorization still run before a cached
+response is served. Only successful complete bodies are cached. HTTP response
+objects and request IDs are not cached, and responses explicitly use private,
+no-store browser caching. Counts and titles may be up to 60 seconds old. Presence
+remains independent and is not cached by this change. The first report build and
+reports with different filters can still be expensive.
+
+The incremental runtime patch is `/tmp/zostream-analytics-overview-fix.patch`.
+It changes only `AnalyticsReportController.php`, based on the preceding fixes.
+Check compatibility using `git apply --check` before backing up that controller
+and applying the patch. Gracefully reload PHP 8.4 afterward; no migration or
+route/config change is needed for this follow-up.
+
+Follow-up validation: all 29 analytics dashboard/ingestion tests passed (171
+assertions, five PHP deprecations). New tests verify that repeated overview and
+quality calls execute zero queries on both connections, overview filter isolation
+and 60-second expiry, and simulated refresh contention returning 503 with zero
+report SQL. No live CPU reduction has been measured for this follow-up.

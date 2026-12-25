@@ -15,6 +15,65 @@ use Tests\TestCase;
 
 class AnalyticsDashboardReportTest extends TestCase
 {
+    public function test_dashboard_cache_reuses_entire_overview_and_quality_without_database_queries(): void
+    {
+        Cache::flush();
+        $this->seedPlayback('a', 'watched', 20000);
+        foreach (['overview', 'quality'] as $report) {
+            $first = $this->report($report);
+            foreach ([DB::connection(), DB::connection('analytics')] as $connection) {
+                $connection->enableQueryLog();
+                $connection->flushQueryLog();
+            }
+            $this->assertSame($first, $this->report($report));
+            foreach ([DB::connection(), DB::connection('analytics')] as $connection) {
+                $this->assertSame([], $connection->getQueryLog());
+                $connection->disableQueryLog();
+            }
+        }
+    }
+
+    public function test_overview_cache_isolates_filters_and_refreshes_after_one_minute(): void
+    {
+        Cache::flush();
+        $this->seedPlayback('a', 'watched', 20000);
+        $this->assertSame(1, $this->report('overview')['playback_starts']);
+        foreach ([
+            ['user_id' => 'other-user'], ['platform' => 'ios'],
+            ['app_version' => 'other-version'], ['content_type' => 'episode'],
+            ['from' => '2026-10-07', 'to' => '2026-10-07'],
+        ] as $filters) {
+            $this->assertSame(0, $this->report('overview', $filters)['playback_starts']);
+        }
+        $this->seedPlayback('b', 'watched', 20000);
+        $this->assertSame(1, $this->report('overview')['playback_starts']);
+        $this->travel(61)->seconds();
+        $this->assertSame(2, $this->report('overview')['playback_starts']);
+        $this->travelBack();
+    }
+
+    public function test_busy_overview_does_not_start_any_report_queries(): void
+    {
+        Cache::flush();
+        $lock = \Mockery::mock(\Illuminate\Contracts\Cache\Lock::class);
+        $lock->shouldReceive('block')->once()->andThrow(new \Illuminate\Contracts\Cache\LockTimeoutException);
+        Cache::shouldReceive('get')->once()->andReturnNull();
+        Cache::shouldReceive('lock')->once()->andReturn($lock);
+        $connection = DB::connection('analytics');
+        $connection->enableQueryLog();
+        $connection->flushQueryLog();
+        try {
+            $this->report('overview');
+            $this->fail('An identical report already refreshing must be retried.');
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $exception) {
+            $this->assertSame(503, $exception->getResponse()->getStatusCode());
+            $this->assertSame('5', $exception->getResponse()->headers->get('Retry-After'));
+            $this->assertSame([], $connection->getQueryLog());
+        } finally {
+            $connection->disableQueryLog();
+        }
+    }
+
     public function test_event_stats_cache_preserves_filters_unique_counts_and_expiry(): void
     {
         Cache::flush();

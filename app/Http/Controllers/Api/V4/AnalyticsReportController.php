@@ -193,6 +193,11 @@ class AnalyticsReportController extends Controller
 
     public function overview(Request $request): JsonResponse
     {
+        return $this->cachedDashboardResponse('overview', $request, fn () => $this->buildOverview($request));
+    }
+
+    private function buildOverview(Request $request): JsonResponse
+    {
         [$query, $filters] = $this->playbackQuery($request);
         $stats = (clone $query)->selectRaw(
             'COUNT(*) AS playback_starts,
@@ -417,6 +422,11 @@ class AnalyticsReportController extends Controller
     }
 
     public function quality(Request $request): JsonResponse
+    {
+        return $this->cachedDashboardResponse('quality', $request, fn () => $this->buildQuality($request));
+    }
+
+    private function buildQuality(Request $request): JsonResponse
     {
         [$query, $filters] = $this->playbackQuery($request);
         $rows = $query->selectRaw(
@@ -717,15 +727,38 @@ class AnalyticsReportController extends Controller
             (string) $filters['from_utc'], (string) $filters['to_utc'],
             $filters['platform'], $filters['app_version'], $filters['user_id'],
         ]));
+
+        return $this->cachedAggregate($key, fn (): array => $this->queryEventStats($filters));
+    }
+
+    private function cachedDashboardResponse(string $report, Request $request, callable $build): JsonResponse
+    {
+        // Validate before looking in cache, and isolate every report dimension.
+        $filters = $this->filters($request);
+        $filters['from_utc'] = (string) $filters['from_utc'];
+        $filters['to_utc'] = (string) $filters['to_utc'];
+        $key = 'analytics:dashboard:'.$report.':v1:'.hash('sha256', serialize([
+            DB::connection('analytics')->getConfig(),
+            DB::connection()->getConfig(),
+            $filters,
+        ]));
+        $body = $this->cachedAggregate($key, fn (): array => $build()->getData(true));
+
+        return response()->json($body)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function cachedAggregate(string $key, callable $build): array
+    {
         $cached = Cache::get($key);
         if (is_array($cached)) {
             return $cached;
         }
 
         try {
-            // Only one worker scans the event history for an identical report.
+            // Only one worker computes an identical report, including its JSON
+            // aggregates. Cache only complete, successful computations.
             return Cache::lock($key.':refresh', 300)->block(2, fn (): array =>
-                Cache::remember($key, 60, fn (): array => $this->queryEventStats($filters))
+                Cache::remember($key, 60, $build)
             );
         } catch (LockTimeoutException) {
             $response = V4Response::error('REPORT_REFRESHING', 'This analytics report is being refreshed. Please retry shortly.', 503);
