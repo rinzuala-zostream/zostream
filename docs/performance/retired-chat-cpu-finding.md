@@ -59,6 +59,48 @@ exact paths, not network traffic.
 
 ## Next priorities
 
+The operator's new 60-second FPM capture confirmed zero retired-chat PHP calls,
+but subsequent vmstat samples still showed CPU saturation. Containment is
+verified; overall CPU saturation is not resolved. A full route-template summary
+of that capture reported:
+
+- Presence 200: 1,053 calls, 32,290.1 ms estimated PHP CPU (30.7 ms/call).
+- Presence 401: 338 calls, 9,970.1 ms (29.5 ms/call).
+- Event batches 200: 240 calls, 12,629.8 ms (52.6 ms/call).
+- Event batches 401: 210 calls, 6,110.0 ms (29.1 ms/call).
+- Filter: 250 calls, 10,439.9 ms (41.8 ms/call).
+- Search: 249 calls, 9,489.9 ms (38.1 ms/call).
+- Ads, polls, banners and several account paths were also around 30 ms PHP CPU
+  per call. OTP remains hundreds of milliseconds per call.
+
+Many different routes, including rejected requests, sharing a similar CPU cost
+suggests investigating common bootstrap/runtime work, rather than attributing
+everything to presence's Redis operations. This is a hypothesis, not a measured
+function-level CPU profile. MySQL used about 50% of one CPU core in the concurrent
+top sample, while aggregate PHP workers dominated. Host steal also reduced
+available CPU. Throughput/traffic differs from the earlier 3,000-request sample,
+so the aggregate snapshots do not prove any exact percentage CPU reduction.
+
+`scripts/inspect-fpm-runtime.py` reads selected actual FPM runtime/cache statistics
+over its local Unix socket, using a temporary PHP probe outside public/ that is
+removed afterward. It exposes no public endpoint or credentials and changes no
+configuration. It reports OPcache fullness, memory/key pressure, restart counters,
+cache hit/miss counts and selected diagnostic settings. Directory-specific
+public/.user.ini settings can differ from the probe directory. Protocol framing,
+fragmented reads, PHP syntax/CLI output, and cleanup on success/failure were
+verified locally; the production FPM socket was not accessed by this agent.
+
+Run on the VPS from the project root after transferring the script:
+
+```sh
+python3 scripts/inspect-fpm-runtime.py
+```
+
+An enabled OPcache flag alone does not show whether its shared cache is full or
+continually restarting across all sites in the same pool. Inspect the actual
+statistics before changing its memory/key settings. Actual token indexes and
+EXPLAIN remain unverified pending the production operator's output.
+
 OTP request/verification are the next conspicuous measured PHP CPU costs. Their
 bcrypt work is intentionally expensive and must not be weakened to reduce CPU.
 Investigate repeated OTP intents, existing throttles, duplicate submissions and
