@@ -126,7 +126,9 @@ class SearchController extends Controller
             ->when($isEnableRequest, fn ($q) => $q->where('status', 'Published')->where('isEnable', 1))
             ->when(! $ageRestriction, fn ($q) => $q->where('isAgeRestricted', 0))
             ->when($onlyMizoUser, fn ($q) => $q->where('isMizo', 1)) // ✅ Mizo-only filter in query
-            ->paginate($perPage);
+            // The public contract is an item list, without totals. Avoid a
+            // separate COUNT query for every keystroke/page request.
+            ->simplePaginate($perPage);
 
         $filtered = $exactMatches->getCollection()
             ->reject($shouldSkip)
@@ -148,7 +150,7 @@ class SearchController extends Controller
             ->when($isEnableRequest, fn ($q) => $q->where('status', 'Published')->where('isEnable', 1))
             ->when(! $ageRestriction, fn ($q) => $q->where('isAgeRestricted', 0))
             ->when($onlyMizoUser, fn ($q) => $q->where('isMizo', 1)) // ✅ Mizo-only filter in query
-            ->paginate($perPage);
+            ->simplePaginate($perPage);
 
         $filteredFallback = $fallbackMatches->getCollection()
             ->reject($shouldSkip)

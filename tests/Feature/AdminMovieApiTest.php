@@ -13,6 +13,40 @@ use Tests\TestCase;
 
 class AdminMovieApiTest extends TestCase
 {
+    public function test_public_search_pages_do_not_count_catalogue_and_keep_visibility_rules(): void
+    {
+        DB::connection()->getPdo()->sqliteCreateFunction('SOUNDEX', fn ($value) => soundex((string) $value));
+        foreach (['Aurora', 'The hidden'] as $prefix) {
+            for ($number = 1; $number <= 41; $number++) {
+                DB::table('movie')->insert([
+                    'id' => $prefix.'-'.$number,
+                    'title' => sprintf('%s %02d', $prefix, $number),
+                    'status' => 'Published', 'isEnable' => true, 'isMizo' => true,
+                ]);
+            }
+            DB::table('movie')->insert([
+                'id' => $prefix.'-draft', 'title' => $prefix.' 00',
+                'status' => 'Draft', 'isEnable' => true, 'isMizo' => true,
+            ]);
+        }
+        foreach (['Aurora' => 'aurora', 'The hidden' => 'hidden'] as $prefix => $query) {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $response = $this->getJson('/api/v4/catalog/items/search?q='.$query.'&page=2')
+                ->assertOk();
+            $items = $response->json('data');
+            $this->assertCount(20, $items);
+            $this->assertSame($prefix.'-21', $items[0]['id']);
+            $this->assertSame($prefix.'-40', $items[19]['id']);
+            $countQueries = array_filter(DB::getQueryLog(), fn ($entry) =>
+                str_contains(strtolower($entry['query']), 'count(')
+                && str_contains(strtolower($entry['query']), 'movie')
+            );
+            $this->assertSame([], $countQueries);
+            DB::disableQueryLog();
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
