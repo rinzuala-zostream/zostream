@@ -17,16 +17,21 @@ test ! -e /etc/php/8.4/fpm/pool.d/zz-zostream-cpu-profile.conf &&
 cat > /etc/php/8.4/fpm/pool.d/zz-zostream-cpu-profile.conf <<'EOF'
 [www]
 access.log = /var/log/php8.4-request-cpu.log
-access.format = "%f|%m|%r|%s|%{microseconds}d|%{total}C"
+access.format = "%f|%m|%{REQUEST_URI}e|%s|%{microseconds}d|%{total}C"
 EOF
 php-fpm8.4 -t && systemctl reload php8.4-fpm
 ```
 
 Let normal traffic run for about one minute. Do not generate an artificial load
-against the already busy VPS. Summarize the latest completed requests:
+against the already busy VPS. Capture new completions into a separate file
+before summarizing. `timeout` exits with code 124 when the capture window ends;
+do not chain the following analysis using `&&`. In an interactive shell, a live
+timeout pipeline can signal the summarizer too; the separate file preserves the
+capture, and `--foreground` restricts timeout signaling to its child.
 
 ```sh
-tail -n 10000 /var/log/php8.4-request-cpu.log |
+timeout --foreground 60 tail -n 0 -F /var/log/php8.4-request-cpu.log > /tmp/zostream-cpu-sample.log
+
 awk -F'|' '
 NF == 6 {
     site = ($1 == "/var/www/zostream.in/public/index.php" ? "ZoStream" : "OtherSites")
@@ -41,7 +46,7 @@ NF == 6 {
 }
 END {
     for (key in calls) printf "%.1f %d %.1f %.1f %s\n", cpu[key], calls[key], cpu[key]/calls[key], wall[key]/calls[key], key
-}' | sort -nr | head -n 20
+}' /tmp/zostream-cpu-sample.log | sort -nr | head -n 20
 ```
 
 The first four columns are total estimated PHP CPU milliseconds, calls, average
@@ -54,12 +59,16 @@ The summary deliberately prints only allowlisted static paths; dynamic URLs,
 tokens, customer IDs, query strings, bodies and headers are not printed. Do not
 share the raw access log. Other paths are grouped as `OTHER`. If `OTHER` dominates,
 use the deployed route templates to classify it without exposing dynamic values.
-If everything is `OTHER`, inspect the local URI mapping before drawing a result:
-some Nginx/FastCGI setups expose `/index.php` instead of the original path.
+The original `%r` format grouped every request as OTHER in the first supplied
+sample; using the FastCGI `REQUEST_URI` environment variable restored endpoint
+classification. This field can contain query strings, which the summary removes.
+If everything is still `OTHER`, inspect the local URI mapping before drawing a
+result: some Nginx/FastCGI setups expose `/index.php` instead of the original path.
 
-This is a sample of the latest 10,000 completions, not a fixed-duration benchmark.
-Record the capture duration and comparable traffic volume for before/after
-comparisons. A large total CPU share warrants optimizing that endpoint. A large
+This is a 60-second capture of logged completions, not a controlled capacity
+benchmark. Requests spanning capture boundaries may be included or missed.
+Record comparable traffic volume for before/after comparisons. A large total
+CPU share warrants optimizing that endpoint. A large
 elapsed time with little PHP CPU suggests waiting or descheduling; investigate
 the database, locks, external dependency or host contention as appropriate.
 

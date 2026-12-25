@@ -47,9 +47,15 @@ strings), JSON 404 status, healthy unrelated API requests, and that these calls
 remain visible in Nginx logs but disappear from new PHP-FPM request samples.
 When comparing samples, use equivalent elapsed windows and traffic volume.
 
-The snippet is prepared locally, not applied to the VPS. Clients still issue
-their requests until the responsible deployed versions stop retired polling.
-This containment eliminates PHP work for those exact paths, not network traffic.
+The operator applied the snippet to the HTTPS API server at 15:11:24 UTC on
+25 December 2026, backing up the resolved vhost to
+`/var/backups/zostream-nginx-20261225-151124-218253.conf`. Nginx configuration
+validation succeeded and Nginx reloaded. Public checks returned unread 404,
+join 404 and health 200. The protocol-options warnings did not prevent validation.
+Absence of these calls in a new FPM sample and the CPU reduction remain to be
+measured. Clients still issue their requests until the responsible deployed
+versions stop retired polling. This containment eliminates PHP work for those
+exact paths, not network traffic.
 
 ## Next priorities
 
