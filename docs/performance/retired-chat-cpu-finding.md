@@ -1,0 +1,62 @@
+# Measured PHP CPU consumed by retired chat requests
+
+The operator supplied a PHP-FPM CPU summary for the latest 3,000 completed
+requests after recovering from the Reverb dependency/bootstrap failure. This
+sample has no measured wall-clock capture duration. Its CPU totals are FPM
+estimates derived from request duration times request CPU percentage; they are
+not MySQL/Redis/host CPU totals.
+
+## Findings
+
+| Path/status | Calls | Estimated total PHP CPU | Mean PHP CPU/request |
+| --- | ---: | ---: | ---: |
+| GET /api/v4/chat/unread, 404 | 598 | 27,909.9 ms | 46.7 ms |
+| POST /api/v4/chat/rooms/join, 404 | 65 | 3,210.0 ms | 49.4 ms |
+| POST /api/v4/auth/otp/request, 200 | 23 | 6,950.1 ms | 302.2 ms |
+| POST /api/v4/auth/otp/verify, 200 or 400 | 31 | 8,049.6 ms | about 259.7 ms |
+| POST /api/v4/analytic/presence, 200 | 479 | 5,050.0 ms | 10.5 ms |
+
+The two retired chat paths represent 663/3,000 = 22.1% of sampled requests. Their
+combined estimated PHP CPU is 31,119.9 ms, approximately 40.4% of the displayed
+top-20 CPU total (76,999.9 ms). This percentage uses the displayed top-20 rows as
+its denominator, not necessarily all 3,000 requests, all PHP projects or the
+entire server CPU. It is evidence of a major avoidable workload; it is not a
+promise of a 40% reduction in host CPU.
+
+The retirement is corroborated by `docs/room-chat-removal.txt`, the removal
+migration and the absence of these routes from the maintained API contract.
+Current maintained client sources checked in this workspace do not contain
+these two endpoint strings; their source does not identify the deployed client
+version or component responsible for the continuing traffic.
+
+## Immediate containment
+
+`deploy/nginx/retired-room-chat.locations.conf` contains two exact location
+blocks returning a small JSON 404 directly in Nginx. The response status remains
+404. No authentication, OTP rules, payment, playback, WhatsApp support or active
+API route is changed. Query strings do not bypass Nginx exact path matching.
+
+The snippet must be included inside the active API server block, not inside a
+location or the global http context. Inspect the actual VPS vhost before editing
+and check for an existing exact location. Back up the resolved source file if
+sites-enabled is a symlink, then run `nginx -t` before `systemctl reload nginx`.
+No application or PHP reload is necessary for this Nginx-only containment.
+
+Verification should check GET unread and POST join (both with and without query
+strings), JSON 404 status, healthy unrelated API requests, and that these calls
+remain visible in Nginx logs but disappear from new PHP-FPM request samples.
+When comparing samples, use equivalent elapsed windows and traffic volume.
+
+The snippet is prepared locally, not applied to the VPS. Clients still issue
+their requests until the responsible deployed versions stop retired polling.
+This containment eliminates PHP work for those exact paths, not network traffic.
+
+## Next priorities
+
+OTP request/verification are the next conspicuous measured PHP CPU costs. Their
+bcrypt work is intentionally expensive and must not be weakened to reduce CPU.
+Investigate repeated OTP intents, existing throttles, duplicate submissions and
+abuse using aggregate counts without exposing phone numbers or OTPs. Other
+successful GET endpoints are grouped as OTHER and need classification if they
+remain significant after containment. SQL token indexes and MySQL digest/plan
+checks remain pending production evidence.
