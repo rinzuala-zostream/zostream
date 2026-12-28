@@ -2,16 +2,16 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\SessionTokenModel;
+use App\Http\Middleware\IdleSessionMiddleware;
 use App\Models\New\ActiveStream;
 use App\Models\New\Devices;
-use App\Http\Middleware\IdleSessionMiddleware;
-use App\Support\AdminAccess;
-use DB;
-use Illuminate\Support\Str;
-use Carbon\Carbon;
+use App\Models\SessionTokenModel;
 use App\Services\SessionRevocationService;
+use App\Support\AdminAccess;
+use Carbon\Carbon;
+use DB;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class TokenController extends Controller
 {
@@ -62,74 +62,97 @@ class TokenController extends Controller
     public function refresh(Request $request)
     {
         $request->validate([
-            'refresh_token' => 'required|string'
+            'refresh_token' => 'required|string|max:255',
         ]);
 
-        $refreshToken = $request->refresh_token;
+        $refreshToken = $request->string('refresh_token')->toString();
 
-        $record = SessionTokenModel::findByRefreshToken($refreshToken);
+        // Both rotation and lost-response recovery must serialize on the same row.
+        return DB::transaction(function () use ($request, $refreshToken) {
+            $digest = SessionTokenModel::digest($refreshToken);
+            // Locate without range locks, then lock/revalidate by primary key.
+            // A missing legacy index must not turn rotation into a table-wide lock.
+            $recordId = SessionTokenModel::refreshTokenQuery($refreshToken)
+                ->orWhere('previous_refresh_token', $digest)->value('id');
+            $record = $recordId ? SessionTokenModel::whereKey($recordId)->lockForUpdate()->first() : null;
 
-        if (!$record) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Invalid refresh token'
-            ], 403);
-        }
-
-        if (in_array($record->revocation_state, ['revoking', 'revoked'], true)) {
-            return response()->json(['status' => 'error', 'message' => 'Session revoked'], 403);
-        }
-
-        // Refresh token expired
-        if ($record->refresh_expires_at->isPast()) {
-            if (! $this->revocations->revoke($record, 'refresh_expired')) {
-                return response()->json(['status' => 'error', 'message' => 'Session revocation is temporarily unavailable'], 503);
+            if (! $record || ! (
+                hash_equals((string) $record->refresh_token, $digest)
+                || (! str_starts_with((string) $record->refresh_token, 'sha256:')
+                    && hash_equals((string) $record->refresh_token, $refreshToken))
+                || hash_equals((string) $record->previous_refresh_token, $digest)
+            )) {
+                return $this->refreshError('INVALID_REFRESH_TOKEN', 'Invalid refresh token');
             }
-            $record->delete();
-
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Refresh token expired'
-            ], 403);
-        }
-
-        if ($this->adminAccess->isAdmin((string) $record->user_id)) {
-            if ($this->idleSession->isExpired($record)) {
-                if (! $this->revocations->revoke($record, 'idle_expired')) {
-                    return response()->json(['status' => 'error', 'message' => 'Session revocation is temporarily unavailable'], 503);
+            if (in_array($record->revocation_state, ['revoking', 'revoked'], true)) {
+                return $this->refreshError('SESSION_REVOKED', 'Session revoked');
+            }
+            if ($record->refresh_expires_at->isPast()) {
+                if (! $this->revocations->revoke($record, 'refresh_expired')) {
+                    return $this->refreshError('SESSION_UNAVAILABLE', 'Session revocation is temporarily unavailable', 503);
                 }
-                $record->delete();
 
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Administrator session expired due to inactivity. Please sign in again.',
-                ], 401);
+                return $this->refreshError('REFRESH_TOKEN_EXPIRED', 'Refresh token expired');
             }
-        }
+            if ($this->adminAccess->isAdmin((string) $record->user_id) && $this->idleSession->isExpired($record)) {
+                if (! $this->revocations->revoke($record, 'idle_expired')) {
+                    return $this->refreshError('SESSION_UNAVAILABLE', 'Session revocation is temporarily unavailable', 503);
+                }
 
-        // Generate new tokens
-        $newAccessToken = hash('sha256', Str::random(60));
-        $newRefreshToken = hash('sha256', Str::random(60));
+                return $this->refreshError('SESSION_EXPIRED', 'Administrator session expired due to inactivity. Please sign in again.', 401);
+            }
 
-        $newAccessExp = Carbon::now()->addMinutes($this->accessTokenLifetimeMinutes());
-        $newRefreshExp = Carbon::now()->addDays($this->refreshTokenLifetimeDays());
+            // Do not bind to IP: a mobile connection may change networks mid-call.
+            // Legacy clients without Device-Token still use the same token API.
+            $context = hash('sha256', json_encode([
+                $request->header('X-Client-Platform', ''),
+                $request->header('Device-Token', ''),
+            ]));
+            if (hash_equals((string) $record->previous_refresh_token, $digest)) {
+                if (! $record->refresh_recovery_expires_at || $record->refresh_recovery_expires_at->lte(now())) {
+                    return $this->refreshError('INVALID_REFRESH_TOKEN', 'Invalid refresh token');
+                }
+                $recovery = $record->refresh_recovery;
+                if (! is_array($recovery) || ! hash_equals($recovery['context'] ?? '', $context)) {
+                    return $this->refreshError('INVALID_REFRESH_TOKEN', 'Invalid refresh token');
+                }
 
-        $record->update([
-            'access_token' => SessionTokenModel::digest($newAccessToken),
-            'refresh_token' => SessionTokenModel::digest($newRefreshToken),
-            'access_expires_at' => $newAccessExp,
-            'refresh_expires_at' => $newRefreshExp,
-        ]);
+                // Replay exactly the committed pair, without extending either deadline.
+                return response()->json($recovery['response'])->header('Cache-Control', 'no-store');
+            }
 
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Access token refreshed successfully',
-            'access_token' => $newAccessToken,
-            'refresh_token' => $newRefreshToken,
-            'access_expires_at' => $newAccessExp->toIso8601String(),
-            'refresh_expires_at' => $newRefreshExp->toIso8601String(),
-            'token_type' => 'bearer'
-        ]);
+            $newAccessToken = hash('sha256', Str::random(60));
+            $newRefreshToken = hash('sha256', Str::random(60));
+            $newAccessExp = Carbon::now()->addMinutes($this->accessTokenLifetimeMinutes());
+            $newRefreshExp = Carbon::now()->addDays($this->refreshTokenLifetimeDays());
+            $payload = [
+                'status' => 'success',
+                'message' => 'Access token refreshed successfully',
+                'access_token' => $newAccessToken,
+                'refresh_token' => $newRefreshToken,
+                'access_expires_at' => $newAccessExp->toIso8601String(),
+                'refresh_expires_at' => $newRefreshExp->toIso8601String(),
+                'token_type' => 'bearer',
+            ];
+            $record->update([
+                'access_token' => SessionTokenModel::digest($newAccessToken),
+                'refresh_token' => SessionTokenModel::digest($newRefreshToken),
+                'access_expires_at' => $newAccessExp,
+                'refresh_expires_at' => $newRefreshExp,
+                'previous_refresh_token' => $digest,
+                // Encrypted at rest with APP_KEY; deleted with the session.
+                'refresh_recovery' => ['context' => $context, 'response' => $payload],
+                'refresh_recovery_expires_at' => now()->addSeconds(120),
+            ]);
+
+            return response()->json($payload)->header('Cache-Control', 'no-store');
+        });
+    }
+
+    private function refreshError(string $code, string $message, int $status = 403)
+    {
+        return response()->json(['status' => 'error', 'code' => $code, 'message' => $message], $status)
+            ->header('Cache-Control', 'no-store');
     }
 
     /**
@@ -139,10 +162,12 @@ class TokenController extends Controller
     {
         $record = SessionTokenModel::findByAccessToken($token);
 
-        if (!$record)
+        if (! $record) {
             return null;
-        if ($record->access_expires_at->isPast())
+        }
+        if ($record->access_expires_at->isPast()) {
             return null;
+        }
 
         return $record->user_id;
     }
@@ -168,10 +193,10 @@ class TokenController extends Controller
             'user_id' => 'nullable|string',
         ]);
 
-        if (!$request->filled('access_token')) {
+        if (! $request->filled('access_token')) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'access_token is required'
+                'message' => 'access_token is required',
             ], 422);
         }
 
@@ -205,7 +230,7 @@ class TokenController extends Controller
             ->lockForUpdate()
             ->first();
 
-        if (!$device) {
+        if (! $device) {
             return;
         }
 

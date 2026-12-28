@@ -18,9 +18,7 @@ class AppServiceProvider extends ServiceProvider
     /**
      * Register any application services.
      */
-    public function register(): void
-    {
-    }
+    public function register(): void {}
 
     /**
      * Bootstrap any application services.
@@ -30,6 +28,16 @@ class AppServiceProvider extends ServiceProvider
         IspCustomer::observe(IspCustomerObserver::class);
         IspPackage::observe(IspPackageObserver::class);
         IspRouter::observe(IspRouterObserver::class);
+
+        RateLimiter::for('token-refresh', function (Request $request) {
+            // Token-based fairness for users behind NAT, plus an IP abuse ceiling.
+            $token = (string) $request->input('refresh_token', '');
+
+            return [
+                Limit::perMinute(30)->by('refresh-token:'.hash('sha256', $token)),
+                Limit::perMinute(600)->by('refresh-ip:'.$request->ip()),
+            ];
+        });
 
         RateLimiter::for('otp-request', function (Request $request) {
             return $this->otpRecipientLimit(

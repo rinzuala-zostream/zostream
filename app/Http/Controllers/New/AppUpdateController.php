@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\New;
 
 use App\Http\Controllers\Controller;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Kreait\Firebase\Factory;
+use Kreait\Firebase\Http\HttpClientOptions;
 
 class AppUpdateController extends Controller
 {
@@ -23,8 +26,12 @@ class AppUpdateController extends Controller
 
     private $database;
 
-    public function __construct()
+    private function database()
     {
+        if ($this->database !== null) {
+            return $this->database;
+        }
+
         $databaseUrl = config('firebase.database_url');
         $credentials = config('firebase.credentials');
 
@@ -37,10 +44,11 @@ class AppUpdateController extends Controller
         }
 
         $firebase = (new Factory)
+            ->withHttpClientOptions(HttpClientOptions::default()->withConnectTimeout(2.0)->withTimeout(4.0))
             ->withServiceAccount($credentials)
             ->withDatabaseUri($databaseUrl);
 
-        $this->database = $firebase->createDatabase();
+        return $this->database = $firebase->createDatabase();
     }
 
     public function index()
@@ -49,7 +57,7 @@ class AppUpdateController extends Controller
             $updates = [];
 
             foreach (array_keys(self::VERSION_FIELDS) as $platform) {
-                $value = $this->database->getReference($platform)->getValue();
+                $value = $this->releaseValue($platform);
 
                 if (is_array($value)) {
                     $updates[$platform] = $this->normalizeConfig($platform, $value);
@@ -72,7 +80,7 @@ class AppUpdateController extends Controller
         }
 
         try {
-            $value = $this->database->getReference($platform)->getValue();
+            $value = $this->releaseValue($platform);
 
             if (! is_array($value)) {
                 return response()->json([
@@ -131,19 +139,25 @@ class AppUpdateController extends Controller
         ];
 
         try {
-            $reference = $this->database->getReference($platform);
-            $reference->update($config);
-            $stored = $reference->getValue();
+            $savedConfig = $this->withReleaseLock($platform, function () use ($platform, $config): array {
+                $reference = $this->database()->getReference($platform);
+                $reference->update($config);
+                $stored = $reference->getValue();
 
-            if (! is_array($stored)) {
-                throw new \RuntimeException('Firebase did not return the saved app release configuration.');
-            }
+                if (! is_array($stored)) {
+                    throw new \RuntimeException('Firebase did not return the saved app release configuration.');
+                }
 
-            $savedConfig = $this->normalizeConfig($platform, $stored);
+                $savedConfig = $this->normalizeConfig($platform, $stored);
 
-            if ($savedConfig['enabled'] !== $config['enabled']) {
-                throw new \RuntimeException('Firebase did not persist the app release enabled state.');
-            }
+                if ($savedConfig['enabled'] !== $config['enabled']) {
+                    throw new \RuntimeException('Firebase did not persist the app release enabled state.');
+                }
+
+                $this->cacheRelease($platform, ['value' => $stored], 15);
+
+                return $savedConfig;
+            });
 
             return response()->json([
                 'status' => true,
@@ -158,6 +172,97 @@ class AppUpdateController extends Controller
     private function isValidPlatform(string $platform): bool
     {
         return array_key_exists($platform, self::VERSION_FIELDS);
+    }
+
+    private function releaseKey(string $platform): string
+    {
+        return 'app-release:v1:'.hash('sha256', (string) config('firebase.database_url')).':'.$platform;
+    }
+
+    private function cachedRelease(string $platform): ?array
+    {
+        try {
+            $value = Cache::get($this->releaseKey($platform));
+
+            return is_array($value) ? $value : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function cacheRelease(string $platform, array $value, int $seconds): void
+    {
+        try {
+            Cache::put($this->releaseKey($platform), $value, $seconds);
+        } catch (\Throwable $error) {
+            // Firebase remains authoritative; a successful save is not retried.
+            Log::warning('App release cache could not be updated.', ['exception' => $error]);
+        }
+    }
+
+    private function releaseValue(string $platform): mixed
+    {
+        $cached = $this->cachedRelease($platform);
+        if ($cached !== null) {
+            return $this->cachedReleaseValue($cached);
+        }
+
+        $read = function () use ($platform): mixed {
+            $cached = $this->cachedRelease($platform);
+            if ($cached !== null) {
+                return $this->cachedReleaseValue($cached);
+            }
+
+            try {
+                $value = $this->database()->getReference($platform)->getValue();
+            } catch (\Throwable $error) {
+                $this->cacheRelease($platform, ['unavailable' => true], 3);
+                throw $error;
+            }
+            $this->cacheRelease($platform, ['value' => $value], is_array($value) ? 15 : 5);
+
+            return $value;
+        };
+
+        return $this->withReleaseLock($platform, $read);
+    }
+
+    private function cachedReleaseValue(array $cached): mixed
+    {
+        if ($cached['unavailable'] ?? false) {
+            throw new \RuntimeException('App release configuration is temporarily unavailable.');
+        }
+
+        return $cached['value'] ?? null;
+    }
+
+    private function withReleaseLock(string $platform, callable $operation): mixed
+    {
+        $started = false;
+        $completed = false;
+        $result = null;
+        try {
+            return Cache::lock($this->releaseKey($platform).':refresh', 20)->block(5,
+                function () use ($operation, &$started, &$completed, &$result) {
+                    $started = true;
+                    $result = $operation();
+                    $completed = true;
+
+                    return $result;
+                });
+        } catch (LockTimeoutException $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            if ($completed) {
+                return $result;
+            }
+            if ($started) {
+                throw $error;
+            }
+
+            // Failed cache/lock setup falls back to the original Firebase path.
+            return $operation();
+        }
     }
 
     private function invalidPlatformResponse()

@@ -38,6 +38,7 @@ class AdminSessionIdleTimeoutTest extends TestCase
             $table->dateTime('refresh_expires_at');
             $table->timestamps();
         });
+        (require database_path('migrations/2026_12_28_000001_add_session_refresh_recovery.php'))->up();
     }
 
     public function test_active_admin_requests_extend_the_idle_deadline(): void

@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class V4ResponseEnvelope
@@ -34,6 +35,10 @@ class V4ResponseEnvelope
                 $exception->getMessage() ?: 'This action is not allowed.',
                 403
             );
+        } catch (HttpExceptionInterface $exception) {
+            $status = $exception->getStatusCode();
+            $response = V4Response::error($this->errorCode($status), $exception->getMessage() ?: 'Request failed.', $status);
+            $response->headers->add($exception->getHeaders());
         } catch (Throwable $exception) {
             Log::error('Unhandled v4 API exception', [
                 'request_id' => $request->attributes->get('request_id'),

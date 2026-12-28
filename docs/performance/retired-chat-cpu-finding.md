@@ -101,6 +101,23 @@ continually restarting across all sites in the same pool. Inspect the actual
 statistics before changing its memory/key settings. Actual token indexes and
 EXPLAIN remain unverified pending the production operator's output.
 
+The subsequent production probe reported OPcache enabled, not full, approximately
+141 MB free of its 256 MB allocation, 99.9919% hits, zero OOM/hash/manual restarts,
+and 3,675 cached scripts against 32,531 maximum cached keys. Xdebug and PCOV were
+not loaded. This rules out shared-cache fullness/restart pressure in that sample;
+the private probe does not exclude public/.user.ini overrides, which exists.
+The supplied session_tokens index list showed unique full-column indexes on
+access_token and refresh_token, plus user_id and revocation_state indexes. A
+missing access-token index is therefore not the issue; its exact execution plan
+has not been measured.
+
+The same supplied transcript ran `php artisan optimize:clear`, which removed
+application cache, config cache, route cache and compiled views before the probe.
+Restore config/route caches and avoid clearing them during the comparison. An
+application-wide cache flush creates cold recommendation/report/catalog work and
+changes the measured workload. No increase to OPcache size, no auth index addition
+and no weakening of authentication is justified by these probe results.
+
 OTP request/verification are the next conspicuous measured PHP CPU costs. Their
 bcrypt work is intentionally expensive and must not be weakened to reduce CPU.
 Investigate repeated OTP intents, existing throttles, duplicate submissions and

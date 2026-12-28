@@ -84,7 +84,7 @@ Route::prefix('v4')
             Route::post('/otp/verify', [AuthController::class, 'verifyOtp'])
                 ->middleware('throttle:otp-verify');
             Route::post('/tokens/refresh', [AuthController::class, 'refresh'])
-                ->middleware('throttle:30,1');
+                ->middleware('throttle:token-refresh');
         });
 
         Route::post('/account-deletion/otp', [OTPController::class, 'requestAccountDeletionOtp'])
