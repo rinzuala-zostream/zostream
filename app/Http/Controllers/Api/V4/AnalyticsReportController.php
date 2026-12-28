@@ -7,14 +7,16 @@ use App\Support\Analytics\AnalyticsPresenceStore;
 use App\Support\Api\V4Response;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+
+use function Illuminate\Support\defer;
 
 class AnalyticsReportController extends Controller
 {
@@ -110,6 +112,11 @@ class AnalyticsReportController extends Controller
 
     /** Aggregate every SDK v1 measurement for the selected sessions and dimension. */
     public function insights(Request $request): JsonResponse
+    {
+        return $this->cachedDashboardResponse('insights', $request, fn () => $this->buildInsights($request));
+    }
+
+    private function buildInsights(Request $request): JsonResponse
     {
         $dimension = (string) $request->query('dimension', 'platform');
         if (! array_key_exists($dimension, self::INSIGHT_DIMENSIONS)) {
@@ -209,27 +216,7 @@ class AnalyticsReportController extends Controller
              SUM(CASE WHEN error_count > 0 THEN 1 ELSE 0 END) AS failed_sessions,
              AVG(startup_ms) AS average_startup_ms,
              COALESCE(SUM(buffer_ms), 0) AS buffer_ms'
-        )->first();
-
-        $starts = (int) ($stats->playback_starts ?? 0);
-        $watchMs = (int) ($stats->watch_ms ?? 0);
-        $bufferMs = (int) ($stats->buffer_ms ?? 0);
-        $overview = [
-            'playback_starts' => $starts,
-            'valid_views' => (int) ($stats->valid_views ?? 0),
-            'unique_viewers' => (int) ($stats->unique_viewers ?? 0),
-            'watch_hours' => round($watchMs / 3_600_000, 2),
-            'average_watch_minutes' => round(((float) ($stats->average_watch_ms ?? 0)) / 60_000, 2),
-            'completion_rate' => $this->percentage((int) ($stats->completed_views ?? 0), $starts),
-            'playback_error_rate' => $this->percentage((int) ($stats->failed_sessions ?? 0), $starts),
-            'average_startup_ms' => round((float) ($stats->average_startup_ms ?? 0), 1),
-            'rebuffer_ratio' => ($watchMs + $bufferMs) > 0
-                ? round($bufferMs / ($watchMs + $bufferMs), 4)
-                : 0.0,
-            'app_sessions' => $this->appSessionCount($filters),
-        ];
-
-        $detailTotals = (clone $query)->selectRaw(
+        )->selectRaw(
             "COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(metrics_json, '$.timing.unique_watched_ms')) AS UNSIGNED)), 0) AS unique_watch_ms,
              COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(metrics_json, '$.timing.replayed_ms')) AS UNSIGNED)), 0) AS replayed_ms,
              COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(metrics_json, '$.timing.foreground_watch_ms')) AS UNSIGNED)), 0) AS foreground_watch_ms,
@@ -251,6 +238,26 @@ class AnalyticsReportController extends Controller
              AVG(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(metrics_json, '$.tracks.playback_speed')), 'null') AS DECIMAL(5,2))) AS average_playback_speed,
              SUM(CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(metrics_json, '$.tracks.subtitle_enabled')) = 'true' THEN 1 ELSE 0 END) AS subtitle_sessions"
         )->first();
+
+        $starts = (int) ($stats->playback_starts ?? 0);
+        $watchMs = (int) ($stats->watch_ms ?? 0);
+        $bufferMs = (int) ($stats->buffer_ms ?? 0);
+        $overview = [
+            'playback_starts' => $starts,
+            'valid_views' => (int) ($stats->valid_views ?? 0),
+            'unique_viewers' => (int) ($stats->unique_viewers ?? 0),
+            'watch_hours' => round($watchMs / 3_600_000, 2),
+            'average_watch_minutes' => round(((float) ($stats->average_watch_ms ?? 0)) / 60_000, 2),
+            'completion_rate' => $this->percentage((int) ($stats->completed_views ?? 0), $starts),
+            'playback_error_rate' => $this->percentage((int) ($stats->failed_sessions ?? 0), $starts),
+            'average_startup_ms' => round((float) ($stats->average_startup_ms ?? 0), 1),
+            'rebuffer_ratio' => ($watchMs + $bufferMs) > 0
+                ? round($bufferMs / ($watchMs + $bufferMs), 4)
+                : 0.0,
+            'app_sessions' => $this->appSessionCount($filters),
+        ];
+
+        $detailTotals = $stats;
         $engagement = [
             'unique_watch_hours' => round((int) $detailTotals->unique_watch_ms / 3_600_000, 2),
             'replayed_hours' => round((int) $detailTotals->replayed_ms / 3_600_000, 2),
@@ -373,6 +380,11 @@ class AnalyticsReportController extends Controller
 
     public function content(Request $request): JsonResponse
     {
+        return $this->cachedDashboardResponse('content', $request, fn () => $this->buildContent($request));
+    }
+
+    private function buildContent(Request $request): JsonResponse
+    {
         [$query, $filters] = $this->playbackQuery($request);
         $perPage = min(100, max(1, (int) $request->query('per_page', 50)));
         $rows = $query->selectRaw(
@@ -464,6 +476,11 @@ class AnalyticsReportController extends Controller
     }
 
     public function errors(Request $request): JsonResponse
+    {
+        return $this->cachedDashboardResponse('errors', $request, fn () => $this->buildErrors($request));
+    }
+
+    private function buildErrors(Request $request): JsonResponse
     {
         $filters = $this->filters($request);
         $query = DB::connection('analytics')->table('playback_errors')
@@ -733,18 +750,73 @@ class AnalyticsReportController extends Controller
 
     private function cachedDashboardResponse(string $report, Request $request, callable $build): JsonResponse
     {
-        // Validate before looking in cache, and isolate every report dimension.
+        // Authentication still runs on every request. Never reuse across filters,
+        // pages, searches, dimensions or database configurations.
         $filters = $this->filters($request);
+        if ($report === 'insights' && ! array_key_exists((string) $request->query('dimension', 'platform'), self::INSIGHT_DIMENSIONS)) {
+            throw ValidationException::withMessages(['dimension' => ['Select a supported analytics dimension.']]);
+        }
         $filters['from_utc'] = (string) $filters['from_utc'];
         $filters['to_utc'] = (string) $filters['to_utc'];
-        $key = 'analytics:dashboard:'.$report.':v1:'.hash('sha256', serialize([
-            DB::connection('analytics')->getConfig(),
-            DB::connection()->getConfig(),
-            $filters,
+        $variants = $request->query();
+        ksort($variants);
+        $key = 'analytics:dashboard:'.$report.':v2:'.hash('sha256', serialize([
+            DB::connection('analytics')->getConfig(), DB::connection()->getConfig(), $filters, $variants,
         ]));
-        $body = $this->cachedAggregate($key, fn (): array => $build()->getData(true));
+        $snapshot = Cache::get($key);
+        if (is_array($snapshot)) {
+            if ($snapshot['generated_at'] <= now()->timestamp - 60) {
+                // Laravel runs this after sending the response. It still occupies
+                // an FPM worker; the shared lock prevents duplicate computations.
+                defer(function () use ($key, $build): void {
+                    Cache::lock($key.':refresh', 300)->get(function () use ($key, $build): void {
+                        $latest = Cache::get($key);
+                        if (is_array($latest) && $latest['generated_at'] > now()->timestamp - 60) {
+                            return;
+                        }
+                        if (Cache::get($key.':retry-after')) {
+                            return;
+                        }
+                        try {
+                            $this->buildReportSnapshot($key, $build);
+                        } catch (\Throwable $error) {
+                            // A failing database must not be retried by every page view.
+                            Cache::put($key.':retry-after', true, 15);
+                            report($error);
+                        }
+                    });
+                }, $key.':refresh');
+            }
+        } else {
+            try {
+                $snapshot = Cache::lock($key.':refresh', 300)->block(2, function () use ($key, $build): array {
+                    return Cache::get($key) ?? $this->buildReportSnapshot($key, $build);
+                });
+            } catch (LockTimeoutException) {
+                throw new HttpResponseException(V4Response::error(
+                    'REPORT_REFRESHING', 'This analytics report is being refreshed. Please retry shortly.', 503
+                )->header('Retry-After', '5'));
+            }
+        }
+        $body = $snapshot['body'];
+        $body['meta']['report_generated_at'] = CarbonImmutable::createFromTimestampUTC($snapshot['generated_at'])->toIso8601String();
+        $body['meta']['report_stale'] = $snapshot['generated_at'] <= now()->timestamp - 60;
 
         return response()->json($body)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function buildReportSnapshot(string $key, callable $build): array
+    {
+        $response = $build();
+        if (! $response->isSuccessful()) {
+            throw new HttpResponseException($response);
+        }
+        $snapshot = ['body' => $response->getData(true), 'generated_at' => now()->timestamp];
+        // Retain the last successful result for at most five minutes. Failed
+        // refreshes never reset this deadline or replace it with an error.
+        Cache::put($key, $snapshot, 300);
+
+        return $snapshot;
     }
 
     private function cachedAggregate(string $key, callable $build): array
@@ -757,8 +829,7 @@ class AnalyticsReportController extends Controller
         try {
             // Only one worker computes an identical report, including its JSON
             // aggregates. Cache only complete, successful computations.
-            return Cache::lock($key.':refresh', 300)->block(2, fn (): array =>
-                Cache::remember($key, 60, $build)
+            return Cache::lock($key.':refresh', 300)->block(2, fn (): array => Cache::remember($key, 60, $build)
             );
         } catch (LockTimeoutException) {
             $response = V4Response::error('REPORT_REFRESHING', 'This analytics report is being refreshed. Please retry shortly.', 503);

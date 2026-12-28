@@ -57,7 +57,7 @@ test('a failed shared refresh expires the session once', async () => {
         return new Response('{}', { status: 401 });
     };
     const settled = Promise.allSettled([api('/admin/a'), api('/admin/b')]);
-    await tick(); finish(new Response('{}', { status: 401 })); await settled;
+    await tick(); finish(new Response(JSON.stringify({ error: { code: 'SESSION_EXPIRED', message: 'Session expired' } }), { status: 401 })); await settled;
     assert.equal(refreshes, 1); assert.equal(getSession(), null);
     assert.deepEqual(events, ['zostream:session-expired']);
 });
@@ -85,4 +85,46 @@ test('a late token refresh cannot restore a signed-out session', async () => {
     const request = api('/admin/detail'); const checked = assert.rejects(request, error => error.name === 'AbortError');
     await tick(); storage.clear(); finish(reply({ access_token: 'new', refresh_token: 'refresh-new' }));
     await checked; assert.equal(getSession(), null); assert.deepEqual(events, []);
+});
+
+
+test('temporary or unknown refresh failures preserve the saved admin session', async () => {
+    for (const status of [408, 429, 500, 502, 503, 504, 401, 403, 422]) {
+        saveSession({ uid: 'admin', access_token: 'old', refresh_token: 'refresh-old' });
+        globalThis.fetch = async path => path.endsWith('/auth/tokens/refresh')
+            ? new Response(JSON.stringify({ error: { message: 'Temporarily unavailable' } }), { status })
+            : new Response('{}', { status: 401 });
+        await assert.rejects(api('/admin/report'));
+        assert.equal(getSession().refresh_token, 'refresh-old');
+        assert.deepEqual(events, []);
+    }
+    globalThis.fetch = async path => {
+        if (path.endsWith('/auth/tokens/refresh')) throw new TypeError('Network unavailable');
+        return new Response('{}', { status: 401 });
+    };
+    await assert.rejects(api('/admin/report'));
+    assert.equal(getSession().refresh_token, 'refresh-old');
+    assert.deepEqual(events, []);
+});
+
+test('a legacy explicit refresh rejection expires the session but an incomplete success does not', async () => {
+    saveSession({ uid: 'admin', access_token: 'old', refresh_token: 'refresh-old' });
+    globalThis.fetch = async path => path.endsWith('/auth/tokens/refresh') ? reply({ access_token: 'new' }) : new Response('{}', { status: 401 });
+    await assert.rejects(api('/admin/report'), /incomplete/);
+    assert.equal(getSession().access_token, 'old');
+    globalThis.fetch = async path => path.endsWith('/auth/tokens/refresh')
+        ? new Response(JSON.stringify({ message: 'Invalid refresh token' }), { status: 403 }) : new Response('{}', { status: 401 });
+    await assert.rejects(api('/admin/report'));
+    assert.equal(getSession(), null);
+    assert.deepEqual(events, ['zostream:session-expired']);
+});
+
+test('metadata reads do not share an incompatible unwrapped result', async () => {
+    const seen = [];
+    globalThis.fetch = async (_, options) => { seen.push(options); return new Response(JSON.stringify({ success: true, data: { count: 1 }, meta: { report_stale: true } })); };
+    const [plain, wrapped] = await Promise.all([api('/admin/report'), api('/admin/report', { withMeta: true })]);
+    assert.deepEqual(plain, { count: 1 });
+    assert.deepEqual(wrapped, { data: { count: 1 }, meta: { report_stale: true } });
+    assert.equal(seen.length, 2);
+    assert.ok(seen.every(options => !Object.hasOwn(options, 'withMeta')));
 });

@@ -15,6 +15,15 @@ function errorMessage(payload, status) {
     return first || payload?.error?.message || payload?.message || payload?.data?.message || `Request failed (${status})`;
 }
 
+function isRefreshRejection(error) {
+    if (![400, 401, 403].includes(error.status)) return false;
+    const codes = ['INVALID_REFRESH_TOKEN', 'REFRESH_TOKEN_EXPIRED', 'REFRESH_TOKEN_REVOKED', 'SESSION_REVOKED', 'SESSION_EXPIRED'];
+    const messages = ['invalid refresh token', 'refresh token expired', 'refresh token revoked', 'session revoked',
+        'administrator session expired due to inactivity. please sign in again.'];
+    return codes.includes(String(error.code || '').trim().toUpperCase())
+        || messages.includes(String(error.message || '').trim().toLowerCase());
+}
+
 const pendingGets = new Map();
 let refreshFlight = null;
 
@@ -32,11 +41,13 @@ async function refreshSession(session) {
             const refreshed = await api('/auth/tokens/refresh', { method: 'POST', body: { refresh_token: session.refresh_token } }, true);
             const current = getSession();
             if (!current || current.refresh_token !== session.refresh_token) throw new DOMException('Session changed', 'AbortError');
-            const next = { ...current, ...(refreshed?.data || refreshed) };
+            const tokens = refreshed?.data || refreshed;
+            if (!tokens?.access_token || !tokens?.refresh_token) throw new Error('Session refresh returned an incomplete response. Please try again.');
+            const next = { ...current, ...tokens };
             saveSession(next);
             return next;
         } catch (error) {
-            if (getSession()?.refresh_token === session.refresh_token) {
+            if (isRefreshRejection(error) && getSession()?.refresh_token === session.refresh_token) {
                 clearSession();
                 window.dispatchEvent(new Event('zostream:session-expired'));
             }
@@ -58,7 +69,8 @@ async function requestJson(path, options, retried) {
     if (body && !(body instanceof FormData) && typeof body !== 'string') {
         headers.set('Content-Type', 'application/json'); body = JSON.stringify(body);
     }
-    const response = await fetch(path.startsWith('http') ? path : `${API_ROOT}${path}`, { ...options, headers, body });
+    const { withMeta, ...fetchOptions } = options;
+    const response = await fetch(path.startsWith('http') ? path : `${API_ROOT}${path}`, { ...fetchOptions, headers, body });
     const payload = await response.json().catch(() => null);
     if (response.status === 401 && !retried && session?.refresh_token && !path.includes('/auth/tokens/refresh')) {
         await refreshSession(session);
@@ -68,10 +80,12 @@ async function requestJson(path, options, retried) {
     if (!response.ok || payload?.success === false || payload?.status === 'error' || result?.status === 'error') {
         const failure = result?.status === 'error' ? result : payload;
         const error = new Error(errorMessage(failure, response.status));
-        error.status = response.status; error.details = failure?.error?.details || failure?.errors;
+        error.status = response.status; error.code = failure?.error?.code || failure?.code;
+        error.retryAfter = response.headers.get('Retry-After');
+        error.details = failure?.error?.details || failure?.errors;
         throw error;
     }
-    return result;
+    return withMeta ? { data: result, meta: payload?.meta || {} } : result;
 }
 
 export async function api(path, options = {}, retried = false) {
@@ -82,7 +96,7 @@ export async function api(path, options = {}, retried = false) {
         return requestJson(path, options, retried).finally(() => pendingGets.clear());
     }
     if (options.signal || options.body || options.dedupe === false) return requestJson(path, options, retried);
-    const key = JSON.stringify([path, getSession()?.access_token, [...new Headers(options.headers || {})], options.cache, options.credentials, options.mode, retried]);
+    const key = JSON.stringify([path, getSession()?.access_token, [...new Headers(options.headers || {})], options.cache, options.credentials, options.mode, options.withMeta, retried]);
     let entry = pendingGets.get(key);
     if (!entry) {
         entry = { shared: false };

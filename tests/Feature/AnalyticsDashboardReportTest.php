@@ -2,13 +2,13 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\Api\V4\AnalyticsReportController;
 use App\Http\Controllers\Api\V4\AnalyticsIngestionController;
+use App\Http\Controllers\Api\V4\AnalyticsReportController;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -19,7 +19,7 @@ class AnalyticsDashboardReportTest extends TestCase
     {
         Cache::flush();
         $this->seedPlayback('a', 'watched', 20000);
-        foreach (['overview', 'quality'] as $report) {
+        foreach (['overview', 'quality', 'content', 'insights', 'errors'] as $report) {
             $first = $this->report($report);
             foreach ([DB::connection(), DB::connection('analytics')] as $connection) {
                 $connection->enableQueryLog();
@@ -48,6 +48,8 @@ class AnalyticsDashboardReportTest extends TestCase
         $this->seedPlayback('b', 'watched', 20000);
         $this->assertSame(1, $this->report('overview')['playback_starts']);
         $this->travel(61)->seconds();
+        $this->assertSame(1, $this->report('overview')['playback_starts']);
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
         $this->assertSame(2, $this->report('overview')['playback_starts']);
         $this->travelBack();
     }
@@ -72,6 +74,97 @@ class AnalyticsDashboardReportTest extends TestCase
         } finally {
             $connection->disableQueryLog();
         }
+    }
+
+    public function test_stale_report_returns_without_sql_and_refreshes_after_response(): void
+    {
+        $this->seedPlayback('a', 'watched', 20000);
+        $request = Request::create('/reports/overview', 'GET', ['from' => '2026-10-06', 'to' => '2026-10-06']);
+        $controller = app(AnalyticsReportController::class);
+        $first = $controller->overview($request)->getData(true);
+        $this->seedPlayback('b', 'watched', 20000);
+        $this->travel(61)->seconds();
+        $db = DB::connection('analytics');
+        $db->enableQueryLog();
+        $db->flushQueryLog();
+        $saved = $controller->overview($request)->getData(true);
+        $this->assertSame([], $db->getQueryLog());
+        $this->assertTrue($saved['meta']['report_stale']);
+        $this->assertSame($first['meta']['report_generated_at'], $saved['meta']['report_generated_at']);
+        $this->assertSame(1, $saved['data']['playback_starts']);
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
+        $fresh = $controller->overview($request)->getData(true);
+        $this->assertFalse($fresh['meta']['report_stale']);
+        $this->assertSame(2, $fresh['data']['playback_starts']);
+        $db->disableQueryLog();
+        $this->travelBack();
+    }
+
+    public function test_stale_response_does_not_wait_for_an_existing_refresh_lock(): void
+    {
+        $snapshot = ['body' => ['data' => ['count' => 1], 'meta' => []], 'generated_at' => now()->subSeconds(61)->timestamp];
+        Cache::shouldReceive('get')->once()->andReturn($snapshot);
+        $lock = \Mockery::mock(\Illuminate\Contracts\Cache\Lock::class);
+        $lock->shouldReceive('get')->once()->andReturn(false);
+        Cache::shouldReceive('lock')->once()->andReturn($lock);
+        $built = false;
+        $method = new \ReflectionMethod(AnalyticsReportController::class, 'cachedDashboardResponse');
+        $result = $method->invoke(app(AnalyticsReportController::class), 'overview', Request::create('/reports', 'GET'), function () use (&$built) {
+            $built = true;
+        });
+        $this->assertTrue($result->getData(true)['meta']['report_stale']);
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
+        $this->assertFalse($built);
+    }
+
+    public function test_failed_background_refresh_keeps_snapshot_but_does_not_extend_its_deadline(): void
+    {
+        $method = new \ReflectionMethod(AnalyticsReportController::class, 'cachedDashboardResponse');
+        $controller = app(AnalyticsReportController::class);
+        $request = Request::create('/reports', 'GET');
+        $fail = false;
+        $builds = 0;
+        $build = function () use (&$fail, &$builds) {
+            $builds++;
+            if ($fail) {
+                throw new \RuntimeException('Report database unavailable');
+            }
+
+            return \App\Support\Api\V4Response::success(['count' => 1]);
+        };
+        $first = $method->invoke($controller, 'overview', $request, $build)->getData(true);
+        $this->travel(61)->seconds();
+        $fail = true;
+        $method->invoke($controller, 'overview', $request, $build);
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
+        $saved = $method->invoke($controller, 'overview', $request, $build)->getData(true);
+        $this->assertSame($first['meta']['report_generated_at'], $saved['meta']['report_generated_at']);
+        $this->assertSame(['count' => 1], $saved['data']);
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
+        $this->assertSame(2, $builds, 'A failed background build must have a cooldown.');
+        $this->travel(240)->seconds();
+        try {
+            $method->invoke($controller, 'overview', $request, $build);
+            $this->fail('An expired snapshot must not be extended by a failed rebuild.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Report database unavailable', $error->getMessage());
+        } finally {
+            $this->travelBack();
+        }
+    }
+
+    public function test_busy_report_keeps_its_retryable_status_through_the_v4_envelope(): void
+    {
+        Cache::shouldReceive('get')->once()->andReturnNull();
+        $lock = \Mockery::mock(\Illuminate\Contracts\Cache\Lock::class);
+        $lock->shouldReceive('block')->once()->andThrow(new \Illuminate\Contracts\Cache\LockTimeoutException);
+        Cache::shouldReceive('lock')->once()->andReturn($lock);
+        $request = Request::create('/api/v4/analytic/reports/overview', 'GET');
+        $response = app(\App\Http\Middleware\V4ResponseEnvelope::class)->handle($request,
+            fn () => app(AnalyticsReportController::class)->overview($request));
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame('5', $response->headers->get('Retry-After'));
+        $this->assertSame('REPORT_REFRESHING', $response->getData(true)['error']['code']);
     }
 
     public function test_event_stats_cache_preserves_filters_unique_counts_and_expiry(): void
@@ -149,10 +242,8 @@ class AnalyticsDashboardReportTest extends TestCase
         // by the overview query while testing aggregation against isolated SQLite.
         $pdo = DB::connection('analytics')->getPdo();
         $pdo->sqliteCreateFunction('JSON_UNQUOTE', fn ($value) => $value);
-        $pdo->sqliteCreateFunction('CONVERT_TZ', fn ($value, $from, $to) =>
-            CarbonImmutable::parse($value, $from)->setTimezone($to)->format('Y-m-d H:i:s'));
-        $pdo->sqliteCreateFunction('JSON_CONTAINS', fn ($value, $needle) =>
-            in_array((int) $needle, json_decode((string) $value, true) ?: [], true) ? 1 : 0);
+        $pdo->sqliteCreateFunction('CONVERT_TZ', fn ($value, $from, $to) => CarbonImmutable::parse($value, $from)->setTimezone($to)->format('Y-m-d H:i:s'));
+        $pdo->sqliteCreateFunction('JSON_CONTAINS', fn ($value, $needle) => in_array((int) $needle, json_decode((string) $value, true) ?: [], true) ? 1 : 0);
         foreach (['movie', 'episodes'] as $table) {
             Schema::create($table, function (Blueprint $blueprint) use ($table) {
                 $blueprint->string('id')->primary();
@@ -388,6 +479,7 @@ class AnalyticsDashboardReportTest extends TestCase
         $request = Request::create('/reports/'.$method, 'GET', $filters + [
             'from' => '2026-10-06', 'to' => '2026-10-06', 'timezone' => 'Asia/Kolkata',
         ]);
+
         return app(AnalyticsReportController::class)->{$method}($request)->getData(true)['data'];
     }
 

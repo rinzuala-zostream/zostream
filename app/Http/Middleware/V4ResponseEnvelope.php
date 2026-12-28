@@ -6,6 +6,7 @@ use App\Support\Api\V4Response;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -35,6 +36,8 @@ class V4ResponseEnvelope
                 $exception->getMessage() ?: 'This action is not allowed.',
                 403
             );
+        } catch (HttpResponseException $exception) {
+            $response = $exception->getResponse();
         } catch (HttpExceptionInterface $exception) {
             $status = $exception->getStatusCode();
             $response = V4Response::error($this->errorCode($status), $exception->getMessage() ?: 'Request failed.', $status);
