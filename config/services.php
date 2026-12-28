@@ -3,6 +3,10 @@
 return [
 
     'apple_server' => [
+        'allowed_user_ids' => array_values(array_filter(array_map(
+            static fn ($value) => trim((string) $value),
+            explode(',', (string) env('APPLE_IAP_USER_IDS', 'AW7ovVnTdgWuvE1Uke7QTQ5OEQt1'))
+        ))),
         'issuer_id' => env('APPLE_SERVER_ISSUER_ID'),
         'key_id' => env('APPLE_SERVER_KEY_ID'),
         'private_key' => env('APPLE_SERVER_PRIVATE_KEY'),

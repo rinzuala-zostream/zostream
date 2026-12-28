@@ -1132,12 +1132,7 @@ class PaymentController extends Controller
 
     private function isAppleIapAllowedUser(string $userId): bool
     {
-        $allowed = array_filter(array_map(
-            static fn ($value) => trim((string) $value),
-            explode(',', (string) env('APPLE_IAP_USER_IDS', 'AW7ovVnTdgWuvE1Uke7QTQ5OEQt1'))
-        ));
-
-        return in_array(trim($userId), $allowed, true);
+        return in_array(trim($userId), config('services.apple_server.allowed_user_ids', []), true);
     }
 
     private function razorpayKeyId(Request $request): string

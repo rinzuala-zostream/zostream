@@ -256,7 +256,8 @@ class SubscriptionLifecycleTest extends TestCase
     {
         $controller=$this->paymentController(); $this->owner(); $plan=$this->plan();
         app(SubscriptionLifecycleService::class)->settle($this->payment($plan,'first'));
-        putenv('APPLE_IAP_USER_IDS=alice'); $_ENV['APPLE_IAP_USER_IDS']='alice'; $_SERVER['APPLE_IAP_USER_IDS']='alice';
+        $priorAllowlist = config('services.apple_server.allowed_user_ids');
+        config(['services.apple_server.allowed_user_ids' => ['alice']]);
         $verify=\Mockery::mock(\App\Services\AppleSubscriptionVerifier::class);
         $verify->shouldReceive('verify')->once()->andReturn(['type'=>'Non-Renewing Subscription']);
         $this->app->instance(\App\Services\AppleSubscriptionVerifier::class,$verify);
@@ -267,7 +268,7 @@ class SubscriptionLifecycleTest extends TestCase
             $this->assertSame(200,$controller->processAppleIapSubscription($request)->getStatusCode());
             $this->assertTrue(Subscription::first()->end_at->eq(now()->addDays(60)));
             $this->assertDatabaseCount('n_subscription_grants',2);
-        } finally { putenv('APPLE_IAP_USER_IDS'); unset($_ENV['APPLE_IAP_USER_IDS'],$_SERVER['APPLE_IAP_USER_IDS']); }
+        } finally { config(['services.apple_server.allowed_user_ids' => $priorAllowlist]); }
     }
 
     public function test_amazon_provider_expiry_preserves_explicit_time(): void

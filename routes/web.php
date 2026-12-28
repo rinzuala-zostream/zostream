@@ -105,7 +105,7 @@ Route::get('/firebase-test', function () {
 
     $firebase = (new \Kreait\Firebase\Factory)
         ->withServiceAccount(storage_path('app/firebase/zostream.json'))
-        ->withDatabaseUri(env('FIREBASE_DATABASE_URL'));
+        ->withDatabaseUri(config('firebase.database_url'));
 
     $database = $firebase->createDatabase();
 
