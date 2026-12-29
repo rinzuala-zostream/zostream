@@ -163,6 +163,42 @@ class AnalyticsApiTest extends TestCase
         $this->assertSame(2, DB::connection('analytics')->table('analytics_events')->count());
     }
 
+    public function test_event_batch_retries_deadlocks_without_duplicate_results_or_side_effects(): void
+    {
+        $ids = ['019b1234-a222-7000-a123-456789abc002', '019b1234-a222-7000-a123-456789abc001'];
+        $events = array_map(fn ($id) => [
+            'event_id' => $id,
+            'name' => 'app_opened',
+            'occurred_at' => now('UTC')->toIso8601String(),
+            'app_session_id' => '019b1234-a000-7000-a123-456789abcdef',
+            'properties' => [],
+        ], $ids);
+        $payload = ['schema_version' => 1, 'events' => $events, 'context' => ['platform' => 'android', 'app_version' => '2.4.0']];
+        $insertOrder = [];
+        $interrupted = false;
+        DB::listen(function ($query) use (&$insertOrder, &$interrupted, $ids): void {
+            if (!str_starts_with(strtolower($query->sql), 'insert') || !str_contains($query->sql, 'analytics_events')) {
+                return;
+            }
+            $insertOrder[] = array_values(array_intersect($query->bindings, $ids))[0];
+            if (count($insertOrder) === 2 && !$interrupted) {
+                $interrupted = true;
+                throw new \Illuminate\Database\QueryException('analytics', $query->sql, $query->bindings,
+                    new \PDOException('Deadlock found when trying to get lock', 40001));
+            }
+        });
+        $tracker = \Mockery::mock(\App\Services\Engagement\EngagementTracker::class);
+        $tracker->shouldReceive('events')->once()->with('user-1', $events);
+        app()->instance(\App\Services\Engagement\EngagementTracker::class, $tracker);
+
+        $response = app(AnalyticsIngestionController::class)->batchEvents($this->analyticsRequest($payload))->getData(true);
+        $this->assertTrue($interrupted);
+        $this->assertSame([$ids[1], $ids[0], $ids[1], $ids[0]], $insertOrder);
+        $this->assertSame($ids, $response['data']['accepted']);
+        $this->assertSame([], $response['data']['ignored']);
+        $this->assertSame(2, DB::connection('analytics')->table('analytics_events')->count());
+    }
+
     public function test_batch_playback_and_error_ingestion_are_idempotent(): void
     {
         $controller = app(AnalyticsIngestionController::class);

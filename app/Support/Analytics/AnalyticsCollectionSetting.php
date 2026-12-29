@@ -24,12 +24,20 @@ class AnalyticsCollectionSetting
             $cache = Cache::store();
             $key = $this->key();
 
+            // Cached false is authoritative too. Only a miss needs to compete
+            // for the shared refresh lock and recheck the value under it.
+            $cached = $cache->get($key);
+            if ($cached !== null) {
+                return $cached === true;
+            }
+
             // A shared lock makes the short TTL safe when many workers hit an
             // expired setting together. Recheck after acquiring it because a
             // previous waiter may already have refreshed the value.
             return $cache->lock($this->lockKey($key), 10)->block(4, function () use ($cache, $key): bool {
-                if ($cache->has($key)) {
-                    return $cache->get($key) === true;
+                $cached = $cache->get($key);
+                if ($cached !== null) {
+                    return $cached === true;
                 }
 
                 try {

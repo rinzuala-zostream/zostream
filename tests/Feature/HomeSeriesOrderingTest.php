@@ -414,6 +414,66 @@ class HomeSeriesOrderingTest extends TestCase
         $this->assertSame(['older-series'], array_column($allMatch['data'], 'id'));
     }
 
+    public function test_filter_cache_avoids_catalog_queries_and_refreshes_after_catalog_changes(): void
+    {
+        $controller = $this->controller();
+        $request = Request::create('/api/v4/catalog/items/filter', 'GET', ['range' => '0-10']);
+        $first = $controller->filter($request)->getData(true);
+        $this->assertSame(['newer-series', 'older-series'], array_column($first['data'], 'id'));
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $repeat = $controller->filter($request)->getData(true);
+        $this->assertSame($first, $repeat);
+        $this->assertCount(1, DB::getQueryLog()); // Only the catalog revision lookup.
+        DB::disableQueryLog();
+
+        MovieModel::where('id', 'newer-series')->firstOrFail()->update(['title' => 'Updated filter title']);
+        $changed = $controller->filter($request)->getData(true);
+        $this->assertSame('Updated filter title', $changed['data'][0]['title']);
+
+        // Direct legacy writes without a revision bump still expire promptly.
+        DB::table('movie')->where('id', 'newer-series')->update(['title' => 'After TTL']);
+        $this->travel(31)->seconds();
+        $expired = $controller->filter($request)->getData(true);
+        $this->assertSame('After TTL', $expired['data'][0]['title']);
+        $this->travelBack();
+    }
+
+    public function test_filter_cache_separates_visibility_pagination_and_link_origins(): void
+    {
+        DB::table('movie')->where('id', 'newer-series')->update(['isMizo' => false]);
+        DB::table('movie')->where('id', 'older-series')->update(['isChildMode' => true]);
+        $controller = $this->controller();
+        $guest = Request::create('/api/v4/catalog/items/filter', 'GET', ['per_page' => 1]);
+        $full = clone $guest;
+        $full->headers->set('X-User-Id', 'ordinary-customer');
+
+        \Illuminate\Pagination\Paginator::currentPathResolver(fn () => 'https://first.example/api/v4/catalog/items/filter');
+        \Illuminate\Pagination\Paginator::currentPageResolver(fn () => 1);
+        $guestData = $controller->filter($guest)->getData(true);
+        $fullData = $controller->filter($full)->getData(true);
+        $this->assertSame(['older-series'], array_column($guestData['data'], 'id'));
+        $this->assertSame(1, $guestData['pagination']['total']);
+        $this->assertSame(['newer-series'], array_column($fullData['data'], 'id'));
+        $this->assertSame(2, $fullData['pagination']['total']);
+        $this->assertStringStartsWith('https://first.example/', $fullData['pagination']['next_page_url']);
+
+        \Illuminate\Pagination\Paginator::currentPathResolver(fn () => 'https://second.example/api/v3.0/movies/filter');
+        $otherOrigin = $controller->filter($full)->getData(true);
+        $this->assertStringStartsWith('https://second.example/', $otherOrigin['pagination']['next_page_url']);
+
+        \Illuminate\Pagination\Paginator::currentPageResolver(fn () => 2);
+        $pageTwo = $controller->filter($full)->getData(true);
+        $this->assertSame(['older-series'], array_column($pageTwo['data'], 'id'));
+        $this->assertSame(2, $pageTwo['pagination']['current_page']);
+
+        \Illuminate\Pagination\Paginator::currentPageResolver(fn () => 1);
+        $kids = clone $full;
+        $kids->headers->set('X-Mode', 'kids');
+        $this->assertSame(['older-series'], array_column($controller->filter($kids)->getData(true)['data'], 'id'));
+    }
+
     private function insertSeries(int $num, string $id, string $title, string $createDate): void
     {
         DB::table('movie')->insert([

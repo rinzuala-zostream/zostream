@@ -1901,38 +1901,43 @@ class MovieController extends Controller
 
             $query->orderBy($sortBy, $sortDir);
 
-            if (!empty($validated['range'])) {
-                [$offset, $limit] = $this->parseMovieRange($validated['range']);
-                $movies = $query->offset($offset)->limit($limit)->get();
-
-                return response()->json([
+            $payload = app(PublicMovieCatalogCache::class)->remember('movie-filter', [
+                'filters' => $validated,
+                'mizo_only' => $onlyMizoUser,
+                'kids_mode' => $isKidsMode,
+                'include_age_restricted' => $includeAgeRestricted,
+                // Pagination links are absolute and differ between API versions
+                // and hosts. Never share those links across request paths.
+                'pagination_path' => \Illuminate\Pagination\Paginator::resolveCurrentPath(),
+                'pagination_page' => \Illuminate\Pagination\Paginator::resolveCurrentPage(),
+            ], function () use ($query, $validated, $category, $genre): array {
+                $payload = [
                     'status' => 'success',
-                    'filters' => [
-                        'category' => $category ?: null,
-                        'genre' => $genre ?: null,
-                    ],
-                    'data' => $movies->map(fn($movie) => $this->transformMovie($movie))->values(),
-                ]);
-            }
+                    'filters' => ['category' => $category ?: null, 'genre' => $genre ?: null],
+                ];
 
-            $perPage = (int) ($validated['per_page'] ?? 15);
-            $movies = $query->paginate($perPage);
+                if (!empty($validated['range'])) {
+                    [$offset, $limit] = $this->parseMovieRange($validated['range']);
+                    $movies = $query->offset($offset)->limit($limit)->get();
+                    $payload['data'] = $movies->map(fn($movie) => $this->transformMovie($movie))->values()->toArray();
 
-            return response()->json([
-                'status' => 'success',
-                'filters' => [
-                    'category' => $category ?: null,
-                    'genre' => $genre ?: null,
-                ],
-                'data' => $movies->getCollection()->map(fn($movie) => $this->transformMovie($movie))->values(),
-                'pagination' => [
+                    return $payload;
+                }
+
+                $movies = $query->paginate((int) ($validated['per_page'] ?? 15));
+                $payload['data'] = $movies->getCollection()->map(fn($movie) => $this->transformMovie($movie))->values()->toArray();
+                $payload['pagination'] = [
                     'current_page' => $movies->currentPage(),
                     'per_page' => $movies->perPage(),
                     'total' => $movies->total(),
                     'last_page' => $movies->lastPage(),
                     'next_page_url' => $movies->nextPageUrl(),
-                ],
-            ]);
+                ];
+
+                return $payload;
+            });
+
+            return response()->json($payload);
         } catch (ValidationException $e) {
             return response()->json([
                 'status' => 'error',

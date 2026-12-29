@@ -10,6 +10,24 @@ use Tests\TestCase;
 
 class AnalyticsCollectionSettingTest extends TestCase
 {
+    public function test_cached_true_and_false_do_not_acquire_a_refresh_lock(): void
+    {
+        $repository = \Mockery::mock();
+        $repository->shouldReceive('get')->twice()->andReturn(true, false);
+        $repository->shouldNotReceive('lock');
+        Cache::shouldReceive('store')->twice()->andReturn($repository);
+        $setting = new class extends AnalyticsCollectionSetting
+        {
+            protected function readRemote(): bool
+            {
+                throw new RuntimeException('A cached value must not read Firebase.');
+            }
+        };
+
+        $this->assertTrue($setting->enabled());
+        $this->assertFalse($setting->enabled());
+    }
+
     public function test_remote_flag_is_cached_and_admin_changes_replace_cached_values(): void
     {
         Cache::flush();

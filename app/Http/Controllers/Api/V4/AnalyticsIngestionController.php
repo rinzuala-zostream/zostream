@@ -285,43 +285,53 @@ class AnalyticsIngestionController extends Controller
             return $event;
         }, $data['events']);
 
+        // Overlapping uploads must acquire unique event locks in the same
+        // order. Prepare timestamps/JSON before entering the transaction.
+        $rows = [];
+        foreach ($sanitizedEvents as $event) {
+            $rows[$event['event_id']] = [
+                'event_id' => $event['event_id'],
+                'user_id' => (string) $request->input('auth_user_id'),
+                'device_id' => (string) $request->input('auth_device_id'),
+                'app_session_id' => $event['app_session_id'],
+                'name' => $event['name'],
+                'occurred_at' => CarbonImmutable::parse($event['occurred_at'])->utc(),
+                'platform' => $platform,
+                'app_version' => $data['context']['app_version'],
+                'properties_json' => json_encode($event['properties'], JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+        ksort($rows, SORT_STRING);
+        $storedIds = [];
+
         // Keep per-event insert results (needed for exact idempotency and
         // engagement side effects), but commit one batch atomically instead of
         // paying a transaction/commit per event. A failed batch rolls back and
         // clients can safely retry because event_id is unique.
         DB::connection('analytics')->transaction(function () use (
-            $sanitizedEvents,
-            $request,
-            $platform,
-            $data,
-            $now,
-            &$accepted,
-            &$ignored,
-            &$acceptedEvents,
+            $rows,
+            &$storedIds,
         ): void {
-            foreach ($sanitizedEvents as $event) {
-                $stored = DB::connection('analytics')->table('analytics_events')->insertOrIgnore([
-                    'event_id' => $event['event_id'],
-                    'user_id' => (string) $request->input('auth_user_id'),
-                    'device_id' => (string) $request->input('auth_device_id'),
-                    'app_session_id' => $event['app_session_id'],
-                    'name' => $event['name'],
-                    'occurred_at' => CarbonImmutable::parse($event['occurred_at'])->utc(),
-                    'platform' => $platform,
-                    'app_version' => $data['context']['app_version'],
-                    'properties_json' => json_encode($event['properties'], JSON_THROW_ON_ERROR),
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]) === 1;
-
-                if ($stored) {
-                    $accepted[] = $event['event_id'];
-                    $acceptedEvents[] = $event;
-                } else {
-                    $ignored[] = $event['event_id'];
-                }
+            // A deadlock rolls back every write. Discard the failed attempt's
+            // results before Laravel retries, and emit side effects after commit.
+            $storedIds = [];
+            foreach ($rows as $eventId => $row) {
+                $storedIds[$eventId] = DB::connection('analytics')
+                    ->table('analytics_events')->insertOrIgnore($row) === 1;
             }
-        });
+        }, attempts: 3);
+
+        // Keep response and engagement event order identical to the upload.
+        foreach ($sanitizedEvents as $event) {
+            if ($storedIds[$event['event_id']]) {
+                $accepted[] = $event['event_id'];
+                $acceptedEvents[] = $event;
+            } else {
+                $ignored[] = $event['event_id'];
+            }
+        }
 
         if ($acceptedEvents !== []) {
             app(\App\Services\Engagement\EngagementTracker::class)->events(
