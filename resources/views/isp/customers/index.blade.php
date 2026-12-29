@@ -275,12 +275,10 @@
                         <span class="usage-upload"><i>↑</i><b>{{ \Illuminate\Support\Number::fileSize($customer->usage_upload_bytes, 2) }}</b><small>upload</small></span>
                     </div>
                 </div>
-                @if(auth()->user()->isAdmin())
-                    <div class="customer-expiry-summary {{ $isExpired ? 'is-expired' : '' }}">
-                        <div class="customer-expiry-date"><b>{{ $customer->expires_at?->format('d') ?? '—' }}</b><span>{{ $customer->expires_at?->format('M Y') ?? 'No date' }}</span></div>
-                        <div><small>PLAN EXPIRY</small><strong>{{ $expirySummary }}</strong><span>{{ $customer->last_synced_at ? 'RADIUS synced '.$customer->last_synced_at->diffForHumans() : 'RADIUS not synced yet' }}</span></div>
-                    </div>
-                @endif
+                <div class="customer-expiry-summary {{ $isExpired ? 'is-expired' : '' }}">
+                    <div class="customer-expiry-date"><b>{{ $customer->expires_at?->format('d') ?? '—' }}</b><span>{{ $customer->expires_at?->format('M Y') ?? 'No date' }}</span></div>
+                    <div><small>PLAN EXPIRY</small><strong>{{ $expirySummary }}</strong><span>{{ $customer->last_synced_at ? 'RADIUS synced '.$customer->last_synced_at->diffForHumans() : 'RADIUS not synced yet' }}</span></div>
+                </div>
             </div>
         </article>
     @empty
