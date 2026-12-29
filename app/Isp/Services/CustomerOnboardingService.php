@@ -86,6 +86,7 @@ class CustomerOnboardingService
 
         $customer = DB::transaction(function () use ($customerData, $routerCondition, $routerAmount, $notes, $operatorId): Customer {
             $customer = Customer::withoutEvents(fn (): Customer => Customer::create($customerData));
+            app(PartnerSharingService::class)->recordInitial($customer, $operatorId);
             CustomerRouterPayment::create([
                 'customer_id' => $customer->id,
                 'operator_id' => $operatorId,
@@ -114,6 +115,7 @@ class CustomerOnboardingService
             $customerData = $locked->customer_payload;
             $customerData['expires_at'] ??= Customer::initialExpiryDate()->toDateString();
             $customer = Customer::withoutEvents(fn (): Customer => Customer::create($customerData));
+            app(PartnerSharingService::class)->recordInitial($customer, $locked->operator_id);
             CustomerRouterPayment::create([
                 'customer_id' => $customer->id,
                 'operator_id' => $locked->operator_id,

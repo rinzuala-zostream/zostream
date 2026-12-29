@@ -321,6 +321,8 @@ class CustomerController extends Controller
     public function destroy(Customer $customer, RadiusService $radius): RedirectResponse
     {
         $this->ensureCustomerAccess(request(), $customer);
+        abort_if($customer->branch?->isSubBranch() && ! request()->user()->isAdmin(), 403,
+            'Suspend this customer to retain the partner service history. Only an administrator can delete it.');
 
         try {
             $removed = $radius->deleteCustomer($customer);
@@ -475,6 +477,9 @@ class CustomerController extends Controller
     {
         $this->ensureCustomerAccess(request(), $customer);
 
+        if ($customer->expires_at?->lt(today()) && $customer->branch?->isSubBranch()) {
+            return to_route('isp.partners.index')->with('warning', 'Renew the service period before restoring an expired customer.');
+        }
         if ($customer->expires_at?->lt(today()) && $customer->branch?->isBandwidthOnly()) {
             return to_route('isp.customers.edit', $customer)->with('warning', 'Set a valid expiry date and activate this customer. No customer payment is required.');
         }
@@ -505,6 +510,9 @@ class CustomerController extends Controller
             return redirect()->to($redirectTo)->with('success', $message.' and synced with RADIUS.');
         } catch (Throwable $e) {
             report($e);
+            if ($customer->branch?->isSubBranch()) {
+                DB::table('customers')->where('id', $customer->id)->update(['bandwidth_access_blocked' => null]);
+            }
 
             return redirect()->to($redirectTo)->with('warning', $message.' locally, but RADIUS sync failed: '.$e->getMessage());
         }
@@ -794,6 +802,23 @@ class CustomerController extends Controller
             $data['expires_at'] = $customer?->expires_at?->lt(today())
                 ? $customer->expires_at->toDateString()
                 : today()->subDay()->toDateString();
+        }
+
+        $targetBranch = ! empty($data['branch_id']) ? Branch::find($data['branch_id']) : null;
+        if ($targetBranch?->isSubBranch() || $customer?->branch?->isSubBranch()) {
+            if ($customer && (int) $customer->branch_id !== (int) ($data['branch_id'] ?? null)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['branch_id' => 'Customers cannot be moved into or out of a sub-branch. Retain their service history and create a new customer instead.']);
+            }
+            if ($request->filled('expires_at') || $request->input('status') === 'expired') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['expires_at' => 'Use partner service renewal to extend validity, or suspend access to stop a customer.']);
+            }
+            if ($customer && (int) $data['package_id'] !== (int) $customer->package_id) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['package_id' => 'Change the package through partner service renewal so its value is recorded.']);
+            }
+            unset($data['expires_at']);
+            if (! $customer) {
+                $data['expires_at'] = today()->addDays(Customer::ACCESS_PERIOD_DAYS - 1)->toDateString();
+            }
         }
 
         if ($request->user()->isBranchOperator()) {

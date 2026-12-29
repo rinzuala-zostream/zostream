@@ -556,3 +556,11 @@
 #operatorBillingSection[hidden],[data-bandwidth-fields][hidden],[data-billing-settings] label[hidden],.payment-workspace [hidden],.confirmation-dialog [hidden]{display:none!important}
 @media(max-width:640px){[data-bandwidth-fields]{grid-template-columns:1fr}}
 @media print{body:has(.bandwidth-invoice) .sidebar,body:has(.bandwidth-invoice) .topbar,body:has(.bandwidth-invoice) .page-actions,.bandwidth-invoice form{display:none!important}body:has(.bandwidth-invoice) .main{margin:0!important}.bandwidth-invoice{max-width:none;border:0;box-shadow:none}}
+[data-sub-branch-fields]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;grid-column:1/-1}
+[data-sub-branch-fields]>small{grid-column:1/-1;color:var(--muted);line-height:1.6}
+.partner-section{margin-top:20px}.partner-filters,.partner-inline{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.partner-inline{margin:12px 0}.partner-filters label,.partner-inline label{display:grid;gap:6px;font-size:13px;min-width:160px;max-width:100%}
+.partner-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:20px 0}
+.partner-summary>div{display:grid;gap:6px}.partner-summary small{color:var(--muted)}.partner-summary strong{font-size:22px}
+.partner-audit-details{max-width:460px;overflow-wrap:anywhere;white-space:normal}
+@media(max-width:700px){.partner-summary{grid-template-columns:repeat(2,minmax(0,1fr))}[data-sub-branch-fields]{grid-template-columns:1fr}.partner-filters label,.partner-inline label{width:100%}}

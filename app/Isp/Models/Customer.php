@@ -15,6 +15,8 @@ class Customer extends Model
 
     public const ACCESS_PERIOD_DAYS = 30;
 
+    public bool $partnerServiceRenewal = false;
+
     protected $fillable = ['router_id', 'package_id', 'branch_id', 'name', 'phone', 'address', 'router_device_condition', 'aadhaar_front_path', 'aadhaar_back_path', 'aadhaar_qr_verified_at', 'username', 'password', 'status', 'expires_at', 'wifi_reminder_sent_for', 'expiry_suspended_for', 'mikrotik_id', 'last_synced_at'];
 
     protected $hidden = ['password', 'aadhaar_front_path', 'aadhaar_back_path'];
@@ -51,7 +53,7 @@ class Customer extends Model
 
     public function bandwidthBlocked(): bool
     {
-        return $this->branch_id && ($this->branch?->hasOverdueBandwidthInvoice() ?? false);
+        return $this->branch_id && ($this->branch?->accessBlocked() ?? false);
     }
 
     public static function initialExpiryDate(): Carbon

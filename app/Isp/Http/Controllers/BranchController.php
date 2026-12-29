@@ -4,11 +4,15 @@ namespace App\Isp\Http\Controllers;
 
 use App\Isp\Models\Branch;
 use App\Isp\Models\Package;
+use App\Isp\Models\PartnerAudit;
+use App\Isp\Models\PartnerSettlement;
 use App\Isp\Models\Router;
+use App\Isp\Models\ServicePeriod;
 use App\Isp\Services\BandwidthBillingService;
 use App\Isp\Services\BranchBillingSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -20,6 +24,7 @@ class BranchController extends Controller
             'branches' => Branch::with(['packages:id,name', 'router:id,name'])->withCount('customers')->orderBy('name')->get(),
             'packages' => Package::where('is_active', true)->orderBy('name')->get(),
             'routers' => Router::where('is_active', true)->orderBy('name')->get(),
+            'parents' => Branch::where('billing_type', 'bandwidth_only')->where('is_active', true)->orderBy('name')->get(),
         ]);
     }
 
@@ -28,26 +33,41 @@ class BranchController extends Controller
         return view('isp.branches.create', [
             'packages' => Package::where('is_active', true)->orderBy('name')->get(),
             'routers' => Router::where('is_active', true)->orderBy('name')->get(),
+            'parents' => Branch::where('billing_type', 'bandwidth_only')->where('is_active', true)->orderBy('name')->get(),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        [$data, $packageIds] = $this->validated($request);
-        $branch = Branch::create($data);
-        $branch->packages()->sync($packageIds);
+        DB::transaction(function () use ($request): void {
+            [$data, $packageIds] = $this->validated($request);
+            $branch = Branch::create($data);
+            $branch->packages()->sync($packageIds);
+            if ($branch->isSubBranch()) {
+                PartnerAudit::create(['branch_id' => $branch->id, 'actor_id' => $request->user()->id,
+                    'action' => 'branch_created', 'details' => $data + ['package_ids' => $packageIds]]);
+            }
+        });
 
         return to_route('isp.branches.index')->with('success', 'Branch added successfully.');
     }
 
     public function update(Request $request, Branch $branch, BandwidthBillingService $billing): RedirectResponse
     {
-        [$data, $packageIds] = $this->validated($request, $branch);
         $wasBandwidthOnly = $branch->isBandwidthOnly();
-        $branch->update($data);
-        $branch->packages()->sync($packageIds);
+        DB::transaction(function () use ($branch, $request): void {
+            $branch->setRawAttributes(Branch::lockForUpdate()->findOrFail($branch->id)->getAttributes(), true);
+            [$data, $packageIds] = $this->validated($request, $branch);
+            $before = $branch->only(array_keys($data));
+            $branch->update($data);
+            $branch->packages()->sync($packageIds);
+            if ($branch->isSubBranch()) {
+                PartnerAudit::create(['branch_id' => $branch->id, 'actor_id' => $request->user()->id,
+                    'action' => 'branch_settings_updated', 'details' => ['before' => $before, 'after' => $data, 'package_ids' => $packageIds]]);
+            }
+        });
 
-        if ($wasBandwidthOnly || $branch->isBandwidthOnly()) {
+        if ($wasBandwidthOnly || $branch->isBandwidthOnly() || $branch->isSubBranch()) {
             $failed = $billing->reconcile($branch);
             if ($failed) {
                 return back()->with('warning', 'Branch saved. Some access updates failed; use customer Sync to retry.');
@@ -59,6 +79,11 @@ class BranchController extends Controller
 
     public function destroy(Branch $branch): RedirectResponse
     {
+        if ($branch->childBranches()->exists() || ServicePeriod::where('branch_id', $branch->id)->orWhere('parent_branch_id', $branch->id)->exists()
+            || PartnerSettlement::where('branch_id', $branch->id)->orWhere('parent_branch_id', $branch->id)->exists()
+            || PartnerAudit::where('branch_id', $branch->id)->exists()) {
+            return back()->with('error', 'Branches with sub-branches or partner history cannot be deleted.');
+        }
         if ($branch->bandwidthInvoices()->exists()) {
             return back()->with('error', 'Branches with bandwidth invoice history cannot be deleted.');
         }

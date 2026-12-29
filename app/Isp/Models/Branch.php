@@ -12,7 +12,7 @@ class Branch extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'router_id', 'operator_percentage', 'ott_deduction', 'is_active', 'billing_type', 'bandwidth_mbps', 'bandwidth_rate', 'bandwidth_gst', 'bandwidth_due_day', 'bandwidth_started_at'];
+    protected $fillable = ['name', 'router_id', 'operator_percentage', 'ott_deduction', 'is_active', 'billing_type', 'bandwidth_mbps', 'bandwidth_rate', 'bandwidth_gst', 'bandwidth_due_day', 'bandwidth_started_at', 'parent_branch_id', 'parent_share_percentage', 'access_suspended'];
 
     protected function casts(): array
     {
@@ -25,6 +25,8 @@ class Branch extends Model
             'operator_percentage' => 'decimal:2',
             'ott_deduction' => 'decimal:2',
             'is_active' => 'boolean',
+            'parent_share_percentage' => 'decimal:2',
+            'access_suspended' => 'boolean',
         ];
     }
 
@@ -36,6 +38,38 @@ class Branch extends Model
     public function bandwidthInvoices(): HasMany
     {
         return $this->hasMany(BandwidthInvoice::class);
+    }
+
+    public function isSubBranch(): bool
+    {
+        return $this->billing_type === 'sub_branch';
+    }
+
+    public function parentBranch(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_branch_id');
+    }
+
+    public function childBranches(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_branch_id');
+    }
+
+    public function accessBlocked(): bool
+    {
+        if ($this->access_suspended || $this->hasOverdueBandwidthInvoice()) {
+            return true;
+        }
+
+        if ($this->isSubBranch()) {
+            // Missing/invalid upstream configuration must never bypass invoice blocking.
+            $parent = $this->parentBranch;
+
+            return ! $parent || ! $parent->isBandwidthOnly()
+                || $parent->access_suspended || $parent->hasOverdueBandwidthInvoice();
+        }
+
+        return false;
     }
 
     public function hasOverdueBandwidthInvoice(): bool

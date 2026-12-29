@@ -32,7 +32,7 @@ class Payment extends Model
 
     public function scopeCustomerCollections(Builder $query): Builder
     {
-        return $query->whereDoesntHave('customer.branch', fn (Builder $branch) => $branch->where('billing_type', 'bandwidth_only'));
+        return $query->whereDoesntHave('customer.branch', fn (Builder $branch) => $branch->whereIn('billing_type', ['bandwidth_only', 'sub_branch']));
     }
 
     public function customer(): BelongsTo

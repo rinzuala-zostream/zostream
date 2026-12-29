@@ -91,6 +91,7 @@ class IspBandwidthBillingTest extends TestCase
         }
         (require database_path('migrations/2026_11_19_000001_add_bandwidth_billing.php'))->up();
         (require database_path('migrations/2026_11_19_000002_add_bandwidth_invoice_whatsapp_delivery.php'))->up();
+        (require database_path('migrations/2026_12_29_000001_add_isp_partner_sharing.php'))->up();
     }
 
     protected function tearDown(): void
@@ -557,5 +558,304 @@ class IspBandwidthBillingTest extends TestCase
         $this->postJson(route('isp.users.store'), $data + ['phone' => ['invalid']])->assertUnprocessable()->assertJsonValidationErrors('phone');
         $this->post(route('isp.users.store'), $data)->assertRedirect()->assertSessionHasNoErrors();
         $this->assertNull(User::where('email', 'new-admin@example.test')->firstOrFail()->phone);
+    }
+
+    private function partnerSetup(): array
+    {
+        $parent = $this->branch(['name' => 'Parent A']);
+        $branch = Branch::create(['name' => 'Sub B', 'billing_type' => 'sub_branch',
+            'parent_branch_id' => $parent->id, 'parent_share_percentage' => 60, 'is_active' => true]);
+        $package = Package::withoutEvents(fn () => Package::create(['name' => 'Monthly 1000', 'price' => 1000, 'is_active' => true]));
+        $customer = $this->customer($branch, ['package_id' => $package->id, 'expires_at' => '2026-11-30']);
+        app(\App\Isp\Services\PartnerSharingService::class)->recordInitial($customer);
+
+        return [$parent, $branch, $package, $customer];
+    }
+
+    public function test_partner_activation_and_renewal_snapshot_sharing_without_payments_and_deduplicate_retries(): void
+    {
+        [$parent, $branch, $package, $customer] = $this->partnerSetup();
+        $period = \App\Isp\Models\ServicePeriod::firstOrFail();
+        $this->assertSame('1000.00', $period->service_value);
+        $this->assertSame('600.00', $period->parent_share);
+        $this->assertSame('400.00', $period->branch_share);
+        $this->assertSame('2026-11-01', $period->starts_on->toDateString());
+        $this->assertSame('2026-11-30', $period->ends_on->toDateString());
+        app(\App\Isp\Services\PartnerSharingService::class)->recordInitial($customer);
+        $customer->update(['status' => 'suspended']);
+        $customer->update(['status' => 'active']);
+        $this->assertDatabaseCount('isp_service_periods', 1);
+        $branch->update(['parent_share_percentage' => 50]);
+        $package->updateQuietly(['price' => 2000]);
+        $operator = $this->user($branch);
+        $this->actingAs($operator, 'isp');
+        $data = ['package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid()];
+        $this->post(route('isp.partners.renew', $customer), $data)->assertRedirect()->assertSessionHasNoErrors();
+        $this->post(route('isp.partners.renew', $customer), $data)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('isp_service_periods', 2);
+        $renewal = \App\Isp\Models\ServicePeriod::latest('id')->firstOrFail();
+        $this->assertSame('1000.00', $renewal->parent_share);
+        $this->assertSame('2026-12-01', $renewal->starts_on->toDateString());
+        $this->assertSame('2026-12-30', $customer->fresh()->expires_at->toDateString());
+        $this->assertSame('600.00', $period->fresh()->parent_share);
+        $this->assertDatabaseCount('bandwidth_invoices', 0);
+    }
+
+    public function test_partner_expired_renewal_starts_today_and_keeps_manual_suspension(): void
+    {
+        [, $branch, $package, $customer] = $this->partnerSetup();
+        $customer->update(['status' => 'suspended']);
+        $this->travelTo(now()->setDate(2027, 1, 10));
+        $this->actingAs($this->user($branch), 'isp')->post(route('isp.partners.renew', $customer), [
+            'package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid(),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('2027-02-08', $customer->fresh()->expires_at->toDateString());
+        $this->assertSame('suspended', $customer->fresh()->status);
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+    }
+
+    public function test_parent_invoice_blocks_and_payment_restores_only_eligible_sub_branch_customers(): void
+    {
+        [$parent, $branch, , $customer] = $this->partnerSetup();
+        $suspended = $this->customer($branch, ['status' => 'suspended']);
+        $expired = $this->customer($branch, ['expires_at' => '2026-10-31']);
+        $this->travelTo(now()->setDate(2026, 11, 11));
+        $billing = app(BandwidthBillingService::class);
+        $billing->generate($parent);
+        $this->assertSame(0, $billing->generate($branch));
+        $this->assertSame(0, $billing->reconcile($parent));
+        $this->assertTrue($customer->fresh()->bandwidthBlocked());
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->actingAs($this->user(), 'isp')->post(route('isp.bandwidth-invoices.paid', BandwidthInvoice::firstOrFail()))->assertRedirect();
+        $this->assertFalse($customer->fresh()->bandwidthBlocked());
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Cleartext-Password']);
+        foreach ([$suspended, $expired] as $blocked) {
+            $this->assertDatabaseHas('radcheck', ['username' => $blocked->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        }
+    }
+
+    public function test_parent_controls_own_child_only_and_cannot_bypass_overdue_invoice(): void
+    {
+        [$parent, $branch, , $customer] = $this->partnerSetup();
+        $operator = $this->user($parent);
+        $this->actingAs($operator, 'isp');
+        $this->post(route('isp.partners.branch-access', $branch), ['access_suspended' => 1, 'reason' => 'Maintenance'])->assertRedirect();
+        $this->assertTrue($customer->fresh()->bandwidthBlocked());
+        $this->post(route('isp.partners.customer-access', $customer), ['status' => 'active', 'reason' => 'Restore customer'])->assertRedirect();
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->travelTo(now()->setDate(2026, 11, 11));
+        app(BandwidthBillingService::class)->generate($parent);
+        $this->post(route('isp.partners.branch-access', $branch), ['access_suspended' => 0, 'reason' => 'Maintenance complete'])->assertRedirect();
+        $this->assertTrue($customer->fresh()->bandwidthBlocked());
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $other = $this->branch(['name' => 'Other parent']);
+        $this->actingAs($this->user($other), 'isp');
+        $this->get(route('isp.partners.index', ['branch_id' => $branch->id]))->assertForbidden();
+        $this->post(route('isp.partners.branch-access', $branch), ['access_suspended' => 0, 'reason' => 'Wrong parent'])->assertForbidden();
+        $this->post(route('isp.partners.customer-access', $customer), ['status' => 'active', 'reason' => 'Wrong parent'])->assertForbidden();
+        $this->actingAs($this->user($branch), 'isp');
+        $this->post(route('isp.partners.branch-access', $branch), ['access_suspended' => 0, 'reason' => 'Self restore'])->assertForbidden();
+    }
+
+    public function test_partner_settlements_require_parent_confirmation_allocate_oldest_and_prevent_overpayment(): void
+    {
+        [$parent, $branch, , $customer] = $this->partnerSetup();
+        $this->actingAs($this->user($branch), 'isp');
+        $data = ['amount' => 400, 'reference' => 'BANK-123'];
+        $this->post(route('isp.partners.settlements.submit', $branch), $data)->assertRedirect();
+        $this->post(route('isp.partners.settlements.submit', $branch), $data)->assertRedirect();
+        $this->assertDatabaseCount('isp_partner_settlements', 1);
+        $settlement = \App\Isp\Models\PartnerSettlement::firstOrFail();
+        $this->get(route('isp.partners.index'))->assertOk()->assertViewHas('totals', fn ($totals) => $totals['balance'] === 600.0 && $totals['pending'] === 400.0);
+        $this->assertFalse($customer->fresh()->bandwidthBlocked());
+        $this->postJson(route('isp.partners.settlements.submit', $branch), ['amount' => 201, 'reference' => 'TOO-MUCH'])->assertUnprocessable();
+        $this->post(route('isp.partners.settlements.review', $settlement), ['status' => 'confirmed'])->assertForbidden();
+        $this->actingAs($this->user($parent), 'isp');
+        $this->post(route('isp.partners.settlements.review', $settlement), ['status' => 'confirmed'])->assertRedirect();
+        $this->post(route('isp.partners.settlements.review', $settlement), ['status' => 'confirmed'])->assertRedirect();
+        $this->assertDatabaseCount('isp_partner_settlement_allocations', 1);
+        $this->assertDatabaseHas('isp_partner_settlement_allocations', ['settlement_id' => $settlement->id, 'amount' => 400]);
+        $this->get(route('isp.partners.index'))->assertOk()->assertViewHas('totals', fn ($totals) => $totals['balance'] === 200.0 && $totals['pending'] === 0.0);
+        $this->postJson(route('isp.partners.settlements.review', $settlement), ['status' => 'rejected', 'review_note' => 'Already reviewed'])->assertUnprocessable();
+        $this->assertSame('confirmed', $settlement->fresh()->status);
+    }
+
+    public function test_rejected_settlement_keeps_balance_and_releases_pending_amount(): void
+    {
+        [$parent, $branch] = $this->partnerSetup();
+        $this->actingAs($this->user($branch), 'isp')->post(route('isp.partners.settlements.submit', $branch), ['amount' => 600, 'reference' => 'CASH-1'])->assertRedirect();
+        $settlement = \App\Isp\Models\PartnerSettlement::firstOrFail();
+        $this->actingAs($this->user($parent), 'isp');
+        $this->postJson(route('isp.partners.settlements.review', $settlement), ['status' => 'rejected'])->assertUnprocessable()->assertJsonValidationErrors('review_note');
+        $this->post(route('isp.partners.settlements.review', $settlement), ['status' => 'rejected', 'review_note' => 'Money not received'])->assertRedirect();
+        $this->assertDatabaseCount('isp_partner_settlement_allocations', 0);
+        $this->get(route('isp.partners.index'))->assertOk()->assertViewHas('totals', fn ($totals) => $totals['balance'] === 600.0 && $totals['pending'] === 0.0);
+    }
+
+    public function test_sub_branch_has_no_customer_checkout_and_parent_cannot_renew_or_submit_as_child(): void
+    {
+        [$parent, $branch, $package, $customer] = $this->partnerSetup();
+        $this->actingAs($this->user($branch), 'isp');
+        $this->get(route('isp.payments.index'))->assertRedirect(route('isp.partners.index'));
+        $this->postJson(route('isp.payments.checkout'), ['customer_id' => $customer->id])->assertForbidden();
+        $this->postJson(route('isp.payments.store'), ['customer_id' => $customer->id, 'method' => 'cash'])->assertForbidden();
+        $this->delete(route('isp.customers.destroy', $customer))->assertForbidden();
+        $this->actingAs($this->user($parent), 'isp');
+        $this->post(route('isp.partners.renew', $customer), ['package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid()])->assertForbidden();
+        $this->post(route('isp.partners.settlements.submit', $branch), ['amount' => 100, 'reference' => 'WRONG-ACTOR'])->assertForbidden();
+    }
+
+    public function test_partner_customer_edits_and_import_style_updates_cannot_extend_unbilled_service(): void
+    {
+        [, , , $customer] = $this->partnerSetup();
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $customer->update(['expires_at' => '2030-01-01']);
+    }
+
+    public function test_admin_can_configure_sub_branch_but_cannot_create_cycle_or_reparent_history(): void
+    {
+        [$parent, $branch] = $this->partnerSetup();
+        $this->actingAs($this->user(), 'isp');
+        $this->get(route('isp.branches.index'))->assertOk()->assertSee('Sub-branch — partner sharing');
+        $data = ['name' => 'New sub-branch', 'billing_type' => 'sub_branch', 'parent_branch_id' => $parent->id,
+            'parent_share_percentage' => 60, 'operator_percentage' => 99, 'ott_deduction' => 50, 'is_active' => 1];
+        $this->post(route('isp.branches.store'), $data)->assertRedirect()->assertSessionHasNoErrors();
+        $new = Branch::where('name', 'New sub-branch')->firstOrFail();
+        $this->assertNull($new->operator_percentage);
+        $this->assertNull($new->ott_deduction);
+        $this->postJson(route('isp.branches.store'), array_replace($data, ['name' => 'Invalid', 'parent_branch_id' => $branch->id]))->assertUnprocessable()->assertJsonValidationErrors('parent_branch_id');
+        $this->putJson(route('isp.branches.update', $parent), array_replace($data, ['name' => $parent->name, 'parent_branch_id' => $parent->id]))->assertUnprocessable();
+        $other = $this->branch(['name' => 'Another parent']);
+        $this->putJson(route('isp.branches.update', $branch), array_replace($data, ['name' => $branch->name, 'parent_branch_id' => $other->id]))->assertUnprocessable()->assertJsonValidationErrors('parent_branch_id');
+        $this->delete(route('isp.branches.destroy', $branch))->assertRedirect()->assertSessionHas('error');
+        $this->assertDatabaseHas('branches', ['id' => $branch->id]);
+    }
+
+    public function test_creating_sub_branch_login_preserves_branch_billing_and_shares(): void
+    {
+        [, $branch] = $this->partnerSetup();
+        $this->actingAs($this->user(), 'isp')->post(route('isp.users.store'), [
+            'name' => 'B operator', 'email' => 'b-operator@example.test', 'password' => 'password123',
+            'password_confirmation' => 'password123', 'role' => 'branch_operator', 'branch_id' => $branch->id, 'is_active' => 1,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertTrue($branch->fresh()->isSubBranch());
+        $this->assertSame('60.00', $branch->fresh()->parent_share_percentage);
+    }
+
+    public function test_sub_branch_onboarding_without_model_events_still_records_initial_sharing(): void
+    {
+        [, $branch, $package] = $this->partnerSetup();
+        Schema::create('customer_router_payments', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->unsignedBigInteger('operator_id')->nullable();
+            $table->string('router_condition');
+            $table->decimal('amount', 12, 2);
+            $table->string('status');
+            $table->text('notes')->nullable();
+            $table->timestamps();
+        });
+        $radius = Mockery::mock(RadiusService::class);
+        $radius->shouldReceive('syncCustomer')->once()->andReturn(['active' => true]);
+        $subscriptions = Mockery::mock(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $subscriptions->shouldReceive('activateComplimentaryAccess')->once()->andReturn([]);
+        $service = new \App\Isp\Services\CustomerOnboardingService(Mockery::mock(\App\Http\Controllers\CashFreeController::class), $radius, $subscriptions);
+        $operator = $this->user($branch);
+        $result = $service->createWithoutPayment(['branch_id' => $branch->id, 'package_id' => $package->id,
+            'name' => 'New B customer', 'username' => 'new-b-customer', 'password' => 'secret', 'status' => 'active'], 'old', 0, null, $operator->id);
+        $this->assertNull($result['sync_error']);
+        $this->assertSame('2026-11-30', $result['customer']->expires_at->toDateString());
+        $this->assertDatabaseHas('isp_service_periods', ['customer_id' => $result['customer']->id,
+            'created_by' => $operator->id, 'service_value' => 1000, 'parent_share' => 600, 'branch_share' => 400]);
+        $this->assertDatabaseCount('isp_service_periods', 2);
+    }
+
+    public function test_scheduled_bandwidth_billing_enforces_parent_invoice_for_sub_branch(): void
+    {
+        [$parent, , , $customer] = $this->partnerSetup();
+        $this->travelTo(now()->setDate(2026, 11, 11));
+        $this->artisan('isp:bandwidth-billing')->assertSuccessful();
+        $this->assertDatabaseCount('bandwidth_invoices', 1);
+        $this->assertDatabaseHas('bandwidth_invoices', ['branch_id' => $parent->id]);
+        $this->assertDatabaseHas('customers', ['id' => $customer->id, 'bandwidth_access_blocked' => true]);
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+    }
+
+    public function test_partner_renewal_rejects_disallowed_package_and_cross_customer_retry_key(): void
+    {
+        [, $branch, $package, $customer] = $this->partnerSetup();
+        $otherPackage = Package::withoutEvents(fn () => Package::create(['name' => 'Other', 'price' => 2000, 'is_active' => true]));
+        $branch->packages()->sync([$package->id]);
+        $this->actingAs($this->user($branch), 'isp');
+        $this->postJson(route('isp.partners.renew', $customer), ['package_id' => $otherPackage->id,
+            'request_key' => (string) \Illuminate\Support\Str::uuid()])->assertUnprocessable()->assertJsonValidationErrors('package_id');
+        $data = ['package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid()];
+        $this->post(route('isp.partners.renew', $customer), $data)->assertRedirect();
+        $other = $this->customer($branch, ['package_id' => $package->id]);
+        $this->postJson(route('isp.partners.renew', $other), $data)->assertUnprocessable();
+        $this->assertDatabaseCount('isp_service_periods', 2);
+    }
+
+    public function test_deleted_customer_and_panel_user_retain_sharing_and_audit_snapshots(): void
+    {
+        [, $branch, , $customer] = $this->partnerSetup();
+        $operator = $this->user($branch);
+        $this->actingAs($operator, 'isp');
+        $customer->update(['status' => 'suspended']);
+        $name = $operator->name;
+        $operator->delete();
+        auth('isp')->logout();
+        $customer->delete();
+        $this->assertDatabaseCount('isp_service_periods', 1);
+        $this->assertDatabaseHas('isp_service_periods', ['customer_id' => null, 'username' => $customer->username, 'parent_share' => 600]);
+        $this->assertDatabaseHas('isp_partner_audits', ['action' => 'customer_service_updated', 'actor_id' => null, 'actor_name' => $name]);
+    }
+
+    public function test_paid_parent_invoice_keeps_child_branch_suspension_in_force(): void
+    {
+        [$parent, $branch, , $customer] = $this->partnerSetup();
+        $branch->update(['access_suspended' => true]);
+        $this->travelTo(now()->setDate(2026, 11, 11));
+        app(BandwidthBillingService::class)->generate($parent);
+        $this->actingAs($this->user(), 'isp')->post(route('isp.bandwidth-invoices.paid', BandwidthInvoice::firstOrFail()))->assertRedirect();
+        $this->assertTrue($customer->fresh()->bandwidthBlocked());
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->post(route('isp.partners.branch-access', $branch), ['access_suspended' => 0, 'reason' => 'Branch cleared'])->assertRedirect();
+        $this->assertFalse($customer->fresh()->bandwidthBlocked());
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Cleartext-Password']);
+    }
+
+    public function test_sub_branch_customer_form_uses_service_renewal_instead_of_free_expiry_edits(): void
+    {
+        [, $branch, $package, $customer] = $this->partnerSetup();
+        DB::table('routers')->insert(['id' => 1, 'name' => 'Shared router']);
+        $customer->updateQuietly(['router_id' => 1]);
+        $this->actingAs($this->user($branch), 'isp');
+        $this->get(route('isp.customers.edit', $customer))->assertOk()
+            ->assertSee('Use Partner sharing to renew service')
+            ->assertSee('name="package_id" value="'.$package->id.'"', false)
+            ->assertDontSee('name="expires_at"', false);
+        $this->get(route('isp.partners.index', ['month' => '']))->assertOk()->assertViewHas('month', '2026-11');
+    }
+
+    public function test_failed_parent_customer_disconnect_is_retried_by_scheduled_billing(): void
+    {
+        [$parent, , , $customer] = $this->partnerSetup();
+        DB::table('routers')->insert(['id' => 1, 'name' => 'Shared router']);
+        $customer->updateQuietly(['router_id' => 1]);
+        app(BandwidthBillingService::class)->reconcile($parent);
+        $this->assertEquals(0, $customer->fresh()->bandwidth_access_blocked);
+        $mikrotik = Mockery::mock(MikroTikService::class);
+        $mikrotik->shouldReceive('disconnectPppUser')->once()->andThrow(new \RuntimeException('Router offline'));
+        $mikrotik->shouldReceive('disconnectPppUsers')->once()->andReturn(1);
+        $this->app->instance(MikroTikService::class, $mikrotik);
+        $this->actingAs($this->user($parent), 'isp')->post(route('isp.partners.customer-access', $customer), [
+            'status' => 'suspended', 'reason' => 'Service stopped',
+        ])->assertRedirect()->assertSessionHas('warning');
+        $this->assertSame('suspended', $customer->fresh()->status);
+        $this->assertNull($customer->fresh()->bandwidth_access_blocked);
+        $this->artisan('isp:bandwidth-billing')->assertSuccessful();
+        $this->assertEquals(0, $customer->fresh()->bandwidth_access_blocked);
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
     }
 }

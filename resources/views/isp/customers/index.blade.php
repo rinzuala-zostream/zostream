@@ -189,7 +189,12 @@
                         <button class="customer-menu-trigger" type="button" aria-label="Actions for {{ $customer->name }}" aria-haspopup="menu" aria-expanded="false">•••</button>
                         <div class="customer-menu-popover" role="menu" hidden>
                             <div class="customer-menu-heading"><span>QUICK ACTIONS</span><strong>{{ $customer->name }}</strong></div>
-                            @if($customer->branch?->isBandwidthOnly())
+                            @if($customer->branch?->isSubBranch())
+                                <a class="customer-menu-item is-primary" role="menuitem" href="{{ route('isp.partners.index', ['branch_id' => $customer->branch_id, 'search' => $customer->username]) }}"><i aria-hidden="true">↻</i><span><strong>Renew service / Sharing</strong><small>No customer payment checkout</small></span></a>
+                                @unless($isExpired)
+                                    <form method="POST" action="{{ route('isp.customers.toggle', $customer) }}">@csrf<button class="customer-menu-item" role="menuitem" type="submit"><span><strong>{{ $customer->status === 'active' ? 'Suspend access' : 'Restore access' }}</strong><small>Parent invoice and branch blocks still apply</small></span></button></form>
+                                @endunless
+                            @elseif($customer->branch?->isBandwidthOnly())
                                 <a class="customer-menu-item is-primary" role="menuitem" href="{{ route('isp.customers.edit', ['customer' => $customer, 'return_to' => request()->fullUrl()]) }}"><i aria-hidden="true">✎</i><span><strong>Activate / Set expiry</strong><small>Manage access without a customer payment</small></span></a>
                                 @unless($isExpired)
                                     <form method="POST" action="{{ route('isp.customers.toggle', $customer) }}">
@@ -215,12 +220,14 @@
                                 </form>
                             @endif
                             <a class="customer-menu-item" role="menuitem" href="{{ route('isp.customers.edit', ['customer' => $customer, 'return_to' => request()->fullUrl()]) }}"><i aria-hidden="true">✎</i><span><strong>Edit customer</strong><small>Update profile and service details</small></span></a>
+                            @if(auth()->user()->isAdmin() || !$customer->branch?->isSubBranch())
                             <div class="customer-menu-divider"></div>
                             <form data-confirm="Delete this customer from both the admin panel and RADIUS?" method="POST" action="{{ route('isp.customers.destroy', $customer) }}">
                                 @csrf
                                 @method('DELETE')
                                 <button class="customer-menu-item is-danger" role="menuitem" type="submit"><i aria-hidden="true">×</i><span><strong>Delete customer</strong><small>Remove from the panel and RADIUS</small></span></button>
                             </form>
+                            @endif
                         </div>
                     </div>
                 </div>

@@ -8,9 +8,17 @@
         <select name="billing_type" data-billing-type>
             <option value="standard" @selected(old('billing_type', $billingBranch?->billing_type ?? 'standard') === 'standard')>Branch operator</option>
             <option value="bandwidth_only" @selected(old('billing_type', $billingBranch?->billing_type) === 'bandwidth_only')>Bandwidth Only</option>
+            <option value="sub_branch" @selected(old('billing_type', $billingBranch?->billing_type) === 'sub_branch')>Sub-branch — partner sharing</option>
         </select>
     </label>
     @endif
+    @unless($roleControlsBilling ?? false)
+    <div data-sub-branch-fields>
+        <label class="branch-field"><span>Parent bandwidth partner (A)</span><select name="parent_branch_id"><option value="">Choose parent</option>@foreach($parents as $parent)<option value="{{ $parent->id }}" @selected(old('parent_branch_id', $billingBranch?->parent_branch_id) == $parent->id)>{{ $parent->name }}</option>@endforeach</select></label>
+        <label class="branch-field"><span>Parent A share (%)</span><input name="parent_share_percentage" type="number" min="0" max="100" step="0.01" value="{{ old('parent_share_percentage', $billingBranch?->parent_share_percentage ?? 60) }}"></label>
+        <small>B receives the remaining share. The full package value is shared without an OTT deduction. Each activation/renewal records one service period; B does not use customer checkout. A's overdue bandwidth invoices block B too.</small>
+    </div>
+    @endunless
     <div data-bandwidth-fields>
         <label class="branch-field"><span>Bandwidth (Mbps)</span><input name="bandwidth_mbps" type="number" min="0.01" max="9999999.99" step="0.01" value="{{ old('bandwidth_mbps', $billingBranch?->bandwidth_mbps) }}"></label>
         <label class="branch-field"><span>Monthly rate per Mbps (₹)</span><input name="bandwidth_rate" type="number" min="0.01" max="999999.99" step="0.01" value="{{ old('bandwidth_rate', $billingBranch?->bandwidth_rate) }}"></label>

@@ -21,6 +21,9 @@ class ZoStreamSubscriptionService
     public function createOrder(Customer $customer, ?Package $package = null): array
     {
         $customer->loadMissing(['package', 'branch']);
+        if ($customer->branch?->isSubBranch()) {
+            throw new RuntimeException('Sub-branch customers use partner service renewals, not customer checkout.');
+        }
         $package ??= $customer->package;
         if (! $package || (float) $package->price <= 0) {
             throw new RuntimeException('The customer does not have a payable package.');

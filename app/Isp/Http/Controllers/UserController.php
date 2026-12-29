@@ -117,6 +117,12 @@ class UserController extends Controller
         // The selected role controls branch billing; retain the existing operator
         // permission role so all customer and payment scoping stays consistent.
         $request->merge(['billing_type' => $request->input('role') === 'bandwidth_only' ? 'bandwidth_only' : 'standard']);
+        $assignedBranch = $request->filled('branch_id') ? Branch::find($request->input('branch_id')) : null;
+        if ($request->input('role') === 'branch_operator' && $assignedBranch?->isSubBranch()) {
+            // Adding/editing a login must not convert an existing downstream branch.
+            $request->merge(['billing_type' => 'sub_branch', 'parent_branch_id' => $assignedBranch->parent_branch_id,
+                'parent_share_percentage' => $assignedBranch->parent_share_percentage]);
+        }
         $data = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'phone' => ['bail', Rule::requiredIf($request->input('role') === 'bandwidth_only'), 'nullable', 'string', 'max:30',

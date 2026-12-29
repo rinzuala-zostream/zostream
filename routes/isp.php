@@ -8,6 +8,7 @@ use App\Isp\Http\Controllers\CustomerImportController;
 use App\Isp\Http\Controllers\DashboardController;
 use App\Isp\Http\Controllers\MikroTikCustomerImportController;
 use App\Isp\Http\Controllers\PackageController;
+use App\Isp\Http\Controllers\PartnerController;
 use App\Isp\Http\Controllers\PaymentController;
 use App\Isp\Http\Controllers\RouterController;
 use App\Isp\Http\Controllers\UserController;
@@ -43,6 +44,12 @@ Route::prefix('isp')->name('isp.')->group(function (): void {
         });
 
         Route::get('/bandwidth-invoices', [BandwidthInvoiceController::class, 'index'])->name('bandwidth-invoices.index');
+        Route::get('/partners', [PartnerController::class, 'index'])->name('partners.index');
+        Route::post('/partners/customers/{customer}/renew', [PartnerController::class, 'renew'])->name('partners.renew');
+        Route::post('/partners/customers/{customer}/access', [PartnerController::class, 'customerAccess'])->name('partners.customer-access');
+        Route::post('/partners/branches/{branch}/access', [PartnerController::class, 'branchAccess'])->name('partners.branch-access');
+        Route::post('/partners/branches/{branch}/settlements', [PartnerController::class, 'submit'])->name('partners.settlements.submit');
+        Route::post('/partners/settlements/{settlement}/review', [PartnerController::class, 'review'])->name('partners.settlements.review');
         Route::get('/bandwidth-invoices/{bandwidthInvoice}', [BandwidthInvoiceController::class, 'show'])->name('bandwidth-invoices.show');
         Route::put('/bandwidth-invoices/{bandwidthInvoice}', [BandwidthInvoiceController::class, 'update'])->middleware('isp.admin')->name('bandwidth-invoices.update');
         Route::post('/bandwidth-invoices/{bandwidthInvoice}/whatsapp', [BandwidthInvoiceController::class, 'whatsapp'])->middleware('isp.admin')->name('bandwidth-invoices.whatsapp');

@@ -46,11 +46,17 @@ class BandwidthBillingService
     // Keep manual status and expiry intact. Retry failed router operations on the next run.
     public function reconcile(Branch $branch, bool $force = false): int
     {
+        $childFailures = 0;
+        if ($branch->isBandwidthOnly()) {
+            $branch->childBranches()->eachById(function (Branch $child) use ($force, &$childFailures): void {
+                $childFailures += $this->reconcile($child, $force);
+            });
+        }
         if ($force) {
             $branch->customers()->update(['bandwidth_access_blocked' => null]);
         }
-        $blocked = $branch->hasOverdueBandwidthInvoice();
-        $failed = 0;
+        $blocked = $branch->accessBlocked();
+        $failed = $childFailures;
         $disconnects = [];
         $branch->customers()->with(['router', 'package'])->where(function ($query) use ($blocked): void {
             $query->whereNull('bandwidth_access_blocked')->orWhere('bandwidth_access_blocked', '!=', $blocked);

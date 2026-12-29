@@ -30,6 +30,9 @@ class PaymentController extends Controller
 {
     public function index(Request $request): View|RedirectResponse
     {
+        if ($request->user()->branch?->isSubBranch()) {
+            return to_route('isp.partners.index');
+        }
         if ($request->user()->panelRole() === 'bandwidth_only') {
             return to_route('isp.bandwidth-invoices.index');
         }
@@ -84,7 +87,7 @@ class PaymentController extends Controller
                 ->latest('paid_at')
                 ->paginate(20)
                 ->withQueryString(),
-            'customers' => Customer::whereDoesntHave('branch', fn ($branch) => $branch->where('billing_type', 'bandwidth_only'))
+            'customers' => Customer::whereDoesntHave('branch', fn ($branch) => $branch->whereIn('billing_type', ['bandwidth_only', 'sub_branch']))
                 ->when($branchId, fn ($query) => $query->where('branch_id', $branchId))
                 ->with(['package:id,name,price,validity_days', 'branch', 'branch.packages:id'])
                 ->orderBy('name')->get(['id', 'package_id', 'branch_id', 'name', 'phone', 'username']),
@@ -510,6 +513,8 @@ class PaymentController extends Controller
 
     private function ensureCustomerCollectionAllowed(Customer $customer): void
     {
+        abort_if($customer->branch?->isSubBranch(), 403,
+            'Sub-branch customers use service activation/renewal and partner sharing, without customer checkout.');
         abort_if($customer->branch?->isBandwidthOnly(), 403,
             'Bandwidth Only customers use activation and expiry settings. Bill the branch through Bandwidth invoices.');
     }
