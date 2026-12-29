@@ -919,4 +919,108 @@ class IspBandwidthBillingTest extends TestCase
             }
         }
     }
+
+    private function prepareCustomerDirectoryTables(): void
+    {
+        Schema::create('customer_router_payments', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->string('status');
+        });
+        Schema::create('radacct', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('router_id')->nullable();
+            $table->string('nasipaddress')->nullable();
+            $table->string('username');
+            $table->unsignedBigInteger('acctinputoctets')->default(0);
+            $table->unsignedBigInteger('acctoutputoctets')->default(0);
+            $table->timestamp('acctupdatetime')->nullable();
+            $table->timestamp('acctstoptime')->nullable();
+            $table->timestamp('acctstarttime')->nullable();
+        });
+    }
+
+    public function test_customer_parent_filter_scopes_directory_export_and_bulk_sync_even_on_shared_router(): void
+    {
+        [$parent, $branch, , $childCustomer] = $this->partnerSetup();
+        $this->prepareCustomerDirectoryTables();
+        DB::table('routers')->insert(['id' => 1, 'name' => 'Shared router']);
+        $childCustomer->updateQuietly(['router_id' => 1]);
+        $parentCustomer = $this->customer($parent, ['router_id' => 1]);
+        $otherParent = $this->branch(['name' => 'Unrelated parent']);
+        $other = $this->customer($otherParent, ['router_id' => 1]);
+        $mikrotik = Mockery::mock(MikroTikService::class);
+        $mikrotik->shouldReceive('activePppUsers')->andReturn([]);
+        $this->app->instance(MikroTikService::class, $mikrotik);
+        $this->actingAs($this->user(), 'isp');
+        $filters = ['parent_branch_id' => $parent->id, 'router_id' => 1, 'status' => 'active'];
+        $expected = collect([$parentCustomer->id, $childCustomer->id])->sort()->values()->all();
+        $this->get(route('isp.customers.index', $filters))->assertOk()
+            ->assertSee('Parent bandwidth partner')
+            ->assertViewHas('customers', fn ($customers) => $customers->pluck('id')->sort()->values()->all() === $expected);
+        $this->get(route('isp.customers.index', $filters + ['branch_id' => $branch->id]))->assertOk()
+            ->assertViewHas('customers', fn ($customers) => $customers->pluck('id')->all() === [$childCustomer->id]);
+        $this->get(route('isp.customers.index', $filters + ['branch_id' => $otherParent->id]))->assertOk()
+            ->assertViewHas('customers', fn ($customers) => $customers->isEmpty());
+        $this->get(route('isp.customers.index', array_replace($filters, ['status' => 'offline'])))->assertOk()
+            ->assertViewHas('customers', fn ($customers) => $customers->pluck('id')->sort()->values()->all() === $expected);
+        $csv = $this->get(route('isp.customers.export', $filters))->assertOk()->streamedContent();
+        $this->assertStringContainsString($parentCustomer->username, $csv);
+        $this->assertStringContainsString($childCustomer->username, $csv);
+        $this->assertStringNotContainsString($other->username, $csv);
+        $this->postJson(route('isp.customers.sync-all'), $filters)->assertOk()->assertJson(['total' => 2, 'batch_synced' => 2]);
+        $this->assertDatabaseMissing('radcheck', ['username' => $other->username]);
+    }
+
+    public function test_operator_cannot_broaden_customer_access_with_forged_parent_filter(): void
+    {
+        [, $branch, , $customer] = $this->partnerSetup();
+        $this->prepareCustomerDirectoryTables();
+        $otherParent = $this->branch(['name' => 'Unrelated partner']);
+        $other = $this->customer($otherParent);
+        $this->actingAs($this->user($branch), 'isp');
+        $filters = ['parent_branch_id' => $otherParent->id, 'branch_id' => $otherParent->id, 'status' => 'active'];
+        $this->get(route('isp.customers.index', $filters))->assertOk()
+            ->assertDontSee('id="customerParentFilter"', false)
+            ->assertViewHas('customers', fn ($customers) => $customers->pluck('id')->all() === [$customer->id]);
+        $csv = $this->get(route('isp.customers.export', $filters))->assertOk()->streamedContent();
+        $this->assertStringContainsString($customer->username, $csv);
+        $this->assertStringNotContainsString($other->username, $csv);
+    }
+
+    public function test_partner_workspace_views_keep_role_specific_actions_and_search_context(): void
+    {
+        [$parent, $branch, , $customer] = $this->partnerSetup();
+        $this->actingAs($this->user(), 'isp');
+        foreach (['overview', 'customers', 'periods', 'settlements', 'activity'] as $view) {
+            $this->get(route('isp.partners.index', ['branch_id' => $branch->id, 'view' => $view]))->assertOk()
+                ->assertViewHas('activeView', $view)->assertSee('aria-current="page"', false);
+        }
+        $this->getJson(route('isp.partners.index', ['view' => '../auth/login']))->assertUnprocessable()->assertJsonValidationErrors('view');
+        $this->actingAs($this->user($branch), 'isp');
+        $this->get(route('isp.partners.index', ['search' => $customer->username]))->assertOk()
+            ->assertViewHas('activeView', 'customers')->assertSee($customer->username)
+            ->assertSee(route('isp.partners.renew', $customer), false)
+            ->assertDontSee(route('isp.partners.customer-access', $customer), false)
+            ->assertDontSee(route('isp.partners.branch-access', $branch), false);
+        $this->actingAs($this->user($parent), 'isp');
+        $this->get(route('isp.partners.index', ['view' => 'customers']))->assertOk()
+            ->assertDontSee(route('isp.partners.renew', $customer), false)
+            ->assertSee(route('isp.partners.customer-access', $customer), false)
+            ->assertSee(route('isp.partners.branch-access', $branch), false);
+    }
+
+    public function test_partner_settlement_status_filter_does_not_change_lifetime_balance(): void
+    {
+        [$parent, $branch] = $this->partnerSetup();
+        \App\Isp\Models\PartnerSettlement::create(['parent_branch_id' => $parent->id, 'branch_id' => $branch->id,
+            'amount' => 100, 'reference' => 'PENDING-RECEIPT', 'status' => 'pending']);
+        \App\Isp\Models\PartnerSettlement::create(['parent_branch_id' => $parent->id, 'branch_id' => $branch->id,
+            'amount' => 50, 'reference' => 'CONFIRMED-RECEIPT', 'status' => 'confirmed']);
+        $this->actingAs($this->user($branch), 'isp');
+        $this->get(route('isp.partners.index', ['view' => 'settlements', 'settlement_status' => 'pending', 'month' => '2027-01']))->assertOk()
+            ->assertSee('PENDING-RECEIPT')->assertDontSee('CONFIRMED-RECEIPT')
+            ->assertViewHas('settlements', fn ($settlements) => $settlements->total() === 1)
+            ->assertViewHas('totals', fn ($totals) => $totals['balance'] === 550.0 && $totals['pending'] === 100.0);
+    }
 }

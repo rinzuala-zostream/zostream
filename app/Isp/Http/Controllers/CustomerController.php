@@ -30,6 +30,7 @@ class CustomerController extends Controller
 {
     public function index(Request $request, MikroTikService $mikrotik): View
     {
+        $request->validate(['parent_branch_id' => ['nullable', 'integer', 'min:1']]);
         $liveStatusIds = $this->liveStatusIds($request, $mikrotik);
         $customers = $this->filteredQuery($request, $liveStatusIds)
             ->with(['router', 'package', 'branch', 'routerPayment'])
@@ -45,7 +46,10 @@ class CustomerController extends Controller
                 : Router::orderBy('name')->get(),
             'branches' => $request->user()->isBranchOperator()
                 ? Branch::whereKey($request->user()->branch_id)->get()
-                : Branch::orderBy('name')->get(),
+                : Branch::with('parentBranch')->orderBy('name')->get(),
+            'parentBranches' => $request->user()->isAdmin()
+                ? Branch::where('billing_type', 'bandwidth_only')->orderBy('name')->get()
+                : collect(),
         ]);
     }
 
@@ -83,6 +87,7 @@ class CustomerController extends Controller
             'search' => ['nullable', 'string', 'max:150'],
             'router_id' => ['nullable', 'integer'],
             'branch_id' => ['nullable', 'integer'],
+            'parent_branch_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $query = $this->filteredQuery($request, $this->liveStatusIds($request, $mikrotik));
@@ -416,6 +421,7 @@ class CustomerController extends Controller
             'status' => ['nullable', Rule::in(['active', 'suspended', 'online', 'offline', 'expired', 'unknown', 'attention'])],
             'router_id' => ['nullable', 'exists:routers,id'],
             'branch_id' => ['nullable', 'exists:branches,id'],
+            'parent_branch_id' => ['nullable', 'integer', 'min:1'],
             'after_id' => ['nullable', 'integer', 'min:0'],
             'synced_total' => ['nullable', 'integer', 'min:0'],
             'failed_total' => ['nullable', 'integer', 'min:0'],
@@ -566,6 +572,10 @@ class CustomerController extends Controller
                 ->orWhereHas('branch', fn ($branch) => $branch
                     ->where('name', 'like', '%'.$request->string('search').'%'))))
             ->when(! $request->user()?->isBranchOperator() && $request->filled('router_id'), fn ($q) => $q->where('router_id', $request->integer('router_id')))
+            ->when(! $request->user()?->isBranchOperator() && $request->filled('parent_branch_id'), fn ($q) => $q
+                ->whereHas('branch', fn ($branch) => $branch
+                    ->where(fn ($branch) => $branch->where('id', $request->integer('parent_branch_id'))
+                        ->orWhere('parent_branch_id', $request->integer('parent_branch_id')))))
             ->when(! $request->user()?->isBranchOperator() && $request->filled('branch_id'), fn ($q) => $q->where('branch_id', $request->integer('branch_id')));
     }
 

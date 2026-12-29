@@ -25,7 +25,10 @@ class PartnerController extends Controller
         $user = $request->user();
         abort_unless($user->isAdmin() || $user->branch?->isBandwidthOnly() || $user->branch?->isSubBranch(), 403);
         $request->validate(['branch_id' => ['nullable', 'integer'], 'month' => ['nullable', 'date_format:Y-m'],
-            'search' => ['nullable', 'string', 'max:100']]);
+            'search' => ['nullable', 'string', 'max:100'],
+            'view' => ['nullable', Rule::in(['overview', 'customers', 'periods', 'settlements', 'activity'])],
+            'settlement_status' => ['nullable', Rule::in(['pending', 'confirmed', 'rejected'])]]);
+        $activeView = $request->input('view') ?: ($request->filled('search') ? 'customers' : 'overview');
         $branches = Branch::where('billing_type', 'sub_branch')->with('parentBranch')
             ->when(! $user->isAdmin(), fn ($query) => $user->branch?->isSubBranch()
                 ? $query->whereKey($user->branch_id) : $query->where('parent_branch_id', $user->branch_id))
@@ -38,17 +41,41 @@ class PartnerController extends Controller
         $total = (float) (clone $periods)->sum('parent_share');
         $confirmed = (float) (clone $settlements)->where('status', 'confirmed')->sum('amount');
         $pending = (float) (clone $settlements)->where('status', 'pending')->sum('amount');
+        $pendingCount = (clone $settlements)->where('status', 'pending')->count();
         $month = $request->input('month') ?: today()->format('Y-m');
         $report = (clone $periods)->whereBetween('starts_on', [$month.'-01', \Carbon\Carbon::createFromFormat('!Y-m', $month)->endOfMonth()->toDateString()]);
+        $customerQuery = Customer::where('branch_id', $branchId);
+        $customerStats = [
+            'total' => (clone $customerQuery)->count(),
+            'valid' => (clone $customerQuery)->where('status', 'active')
+                ->where(fn ($query) => $query->whereNull('expires_at')->orWhereDate('expires_at', '>=', today()))->count(),
+            'expired' => (clone $customerQuery)->whereDate('expires_at', '<', today())->count(),
+        ];
+        $accessReasons = [];
+        if ($branch?->access_suspended) {
+            $accessReasons[] = 'Sub-branch access manually suspended';
+        }
+        if ($branch && ! $branch->parentBranch?->isBandwidthOnly()) {
+            $accessReasons[] = 'Parent partner configuration needs attention';
+        }
+        if ($branch?->parentBranch?->hasOverdueBandwidthInvoice()) {
+            $accessReasons[] = 'Parent bandwidth invoice overdue';
+        }
+        if ($branch?->parentBranch?->access_suspended) {
+            $accessReasons[] = 'Parent branch access suspended';
+        }
 
         return view('isp.partners.index', [
-            'branches' => $branches, 'branch' => $branch, 'month' => $month,
+            'branches' => $branches, 'branch' => $branch, 'month' => $month, 'activeView' => $activeView,
+            'customerStats' => $customerStats, 'pendingCount' => $pendingCount, 'accessReasons' => $accessReasons,
             'canManage' => $branch && ($user->isAdmin() || (int) $user->branch_id === (int) $branch->parent_branch_id),
             'canSubmit' => $branch && ($user->isAdmin() || (int) $user->branch_id === $branch->id),
             'totals' => ['parent' => $total, 'confirmed' => $confirmed, 'pending' => $pending, 'balance' => round($total - $confirmed, 2)],
             'monthly' => (clone $report)->selectRaw('COALESCE(SUM(service_value),0) as service_value, COALESCE(SUM(parent_share),0) as parent_share, COALESCE(SUM(branch_share),0) as branch_share')->first(),
             'periods' => $report->orderByDesc('id')->paginate(15, ['*'], 'periods_page')->withQueryString(),
-            'settlements' => $settlements->orderByDesc('id')->paginate(15, ['*'], 'settlements_page')->withQueryString(),
+            'settlements' => $settlements
+                ->when($request->filled('settlement_status'), fn ($query) => $query->where('status', $request->input('settlement_status')))
+                ->orderByDesc('id')->paginate(15, ['*'], 'settlements_page')->withQueryString(),
             'customers' => Customer::with('package')->where('branch_id', $branchId)
                 ->when($request->filled('search'), fn ($query) => $query->where(fn ($query) => $query
                     ->where('name', 'like', '%'.$request->input('search').'%')->orWhere('username', 'like', '%'.$request->input('search').'%')))

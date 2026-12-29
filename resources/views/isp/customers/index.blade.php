@@ -7,7 +7,7 @@
     $visibleCustomers = $customers->getCollection();
     $filterKeys = auth()->user()->isBranchOperator()
         ? ['search', 'status']
-        : ['search', 'router_id', 'branch_id', 'status'];
+        : ['search', 'router_id', 'parent_branch_id', 'branch_id', 'status'];
     $activeFilters = collect($filterKeys)
         ->filter(fn ($key) => request()->filled($key))
         ->count();
@@ -60,7 +60,7 @@
     </div>
 
     <div class="customer-filter-workspace">
-        <form class="customer-filter-form {{ auth()->user()->isBranchOperator() ? 'operator-filter' : '' }}" method="GET">
+        <form class="customer-filter-form {{ auth()->user()->isBranchOperator() ? 'operator-filter' : 'with-parent-filter' }}" method="GET">
             <label class="customer-search-field">
                 <span aria-hidden="true">⌕</span>
                 <input name="search" value="{{ request('search') }}" placeholder="Search name, phone, username or branch">
@@ -76,11 +76,20 @@
                     </select>
                 </label>
                 <label>
+                    <span>Parent bandwidth partner</span>
+                    <select name="parent_branch_id" id="customerParentFilter">
+                        <option value="">All parent partners</option>
+                        @foreach($parentBranches ?? collect() as $parent)
+                            <option value="{{ $parent->id }}" @selected((string) request('parent_branch_id') === (string) $parent->id)>{{ $parent->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label>
                     <span>Branch</span>
-                    <select name="branch_id">
+                    <select name="branch_id" id="customerBranchFilter">
                         <option value="">All branches</option>
                         @foreach($branches as $branch)
-                            <option value="{{ $branch->id }}" @selected((string) request('branch_id') === (string) $branch->id)>{{ $branch->name }}</option>
+                            <option value="{{ $branch->id }}" data-parent-id="{{ $branch->parent_branch_id }}" @selected((string) request('branch_id') === (string) $branch->id)>{{ $branch->parentBranch ? $branch->parentBranch->name.' → ' : '' }}{{ $branch->name }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -100,7 +109,7 @@
             </label>
             <button class="customer-filter-button" type="submit">Apply filters</button>
             <button class="customer-filter-button" type="submit" formaction="{{ route('isp.customers.export') }}">Export filtered CSV</button>
-            <small>To export, select a status such as Expired. Exports include contact and service details{{ auth()->user()->isBranchOperator() ? ' for your branch only' : '' }}.</small>
+            <small>@if(auth()->user()->isAdmin())A parent selection includes its own customers and all its sub-branches. @endif To export, select a status such as Expired. Exports include contact and service details{{ auth()->user()->isBranchOperator() ? ' for your branch only' : '' }}.</small>
         </form>
 
         @if(auth()->user()->isAdmin())
@@ -109,6 +118,7 @@
                 <input type="hidden" name="search" value="{{ request('search') }}">
                 <input type="hidden" name="router_id" value="{{ request('router_id') }}">
                 <input type="hidden" name="branch_id" value="{{ request('branch_id') }}">
+                <input type="hidden" name="parent_branch_id" value="{{ request('parent_branch_id') }}">
                 <input type="hidden" name="status" value="{{ request('status') }}">
                 <button class="customer-sync-all" @disabled($customers->total() === 0)>
                     <i aria-hidden="true">↻</i>
@@ -292,6 +302,25 @@
 
 @push('scripts')
 <script>
+(() => {
+    const parent = document.getElementById('customerParentFilter');
+    const branch = document.getElementById('customerBranchFilter');
+    if (!parent || !branch) return;
+    const filterBranches = (resetSelection) => {
+        [...branch.options].forEach(option => {
+            if (!option.value) return;
+            const matches = !parent.value || option.value === parent.value || option.dataset.parentId === parent.value;
+            // Keep an explicitly selected mismatch visible so the submitted
+            // intersection remains understandable until the filter is changed.
+            option.hidden = !matches && !(option.selected && !resetSelection);
+            option.disabled = !matches && !(option.selected && !resetSelection);
+            if (!matches && option.selected && resetSelection) branch.value = '';
+        });
+    };
+    parent.addEventListener('change', () => filterBranches(true));
+    filterBranches(false);
+})();
+
 (() => {
     const menus = [...document.querySelectorAll('[data-customer-menu]')];
     if (!menus.length) return;
