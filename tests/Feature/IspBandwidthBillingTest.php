@@ -1023,4 +1023,61 @@ class IspBandwidthBillingTest extends TestCase
             ->assertViewHas('settlements', fn ($settlements) => $settlements->total() === 1)
             ->assertViewHas('totals', fn ($totals) => $totals['balance'] === 550.0 && $totals['pending'] === 100.0);
     }
+
+    public function test_sub_branch_expiry_blocks_at_next_midnight_and_renewal_restores_access(): void
+    {
+        [, $branch, $package, $customer] = $this->partnerSetup();
+        Schema::table('customers', fn (Blueprint $table) => $table->date('expiry_suspended_for')->nullable());
+        DB::table('routers')->insert(['id' => 1, 'name' => 'Expiry test router']);
+        $customer->updateQuietly(['router_id' => 1]);
+        $mikrotik = Mockery::mock(MikroTikService::class);
+        $mikrotik->shouldReceive('disconnectPppUser')->once()
+            ->with(Mockery::type(\App\Isp\Models\Router::class), $customer->username)->andReturn(1);
+        $this->app->instance(MikroTikService::class, $mikrotik);
+        $this->travelTo(now()->setDate(2026, 11, 30)->endOfDay()->setMicrosecond(0));
+
+        $this->assertTrue(app(RadiusService::class)->syncCustomer($customer->fresh())['active']);
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username,
+            'attribute' => 'Expiration', 'value' => '01 Dec 2026 00:00:00']);
+        $this->artisan('isp:suspend-expired')
+            ->expectsOutput('ISP expiry processing complete: 0 processed, 0 failed, 0 skipped.')->assertSuccessful();
+
+        $this->travelTo(now()->addSecond());
+        $this->artisan('isp:suspend-expired')
+            ->expectsOutput("Processed expired customer #{$customer->id}; disconnected 1 session(s).")
+            ->assertSuccessful();
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->assertDatabaseMissing('radcheck', ['username' => $customer->username, 'attribute' => 'Cleartext-Password']);
+        $this->assertSame('active', $customer->fresh()->status);
+        $this->assertSame('2026-11-30', $customer->fresh()->expiry_suspended_for->toDateString());
+        $this->artisan('isp:suspend-expired')
+            ->expectsOutputToContain('ISP expiry processing complete: 0 processed, 0 failed,')->assertSuccessful();
+
+        $this->actingAs($this->user($branch), 'isp')->post(route('isp.partners.renew', $customer), [
+            'package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid(),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('2026-12-30', $customer->fresh()->expires_at->toDateString());
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Cleartext-Password']);
+        $this->assertDatabaseMissing('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->assertDatabaseCount('isp_service_periods', 2);
+    }
+
+    public function test_expired_sub_branch_login_is_rejected_even_when_session_disconnect_fails_and_retries(): void
+    {
+        [, , , $customer] = $this->partnerSetup();
+        Schema::table('customers', fn (Blueprint $table) => $table->date('expiry_suspended_for')->nullable());
+        DB::table('routers')->insert(['id' => 1, 'name' => 'Temporarily offline router']);
+        $customer->updateQuietly(['router_id' => 1]);
+        $this->travelTo(now()->setDate(2026, 12, 1)->startOfDay());
+        $mikrotik = Mockery::mock(MikroTikService::class);
+        $mikrotik->shouldReceive('disconnectPppUser')->once()->ordered()->andThrow(new \RuntimeException('Router offline'));
+        $mikrotik->shouldReceive('disconnectPppUser')->once()->ordered()->andReturn(1);
+        $this->app->instance(MikroTikService::class, $mikrotik);
+
+        $this->artisan('isp:suspend-expired')->assertFailed();
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->assertNull($customer->fresh()->expiry_suspended_for);
+        $this->artisan('isp:suspend-expired')->assertSuccessful();
+        $this->assertSame('2026-11-30', $customer->fresh()->expiry_suspended_for->toDateString());
+    }
 }
