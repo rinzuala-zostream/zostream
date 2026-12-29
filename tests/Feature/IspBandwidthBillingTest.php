@@ -858,4 +858,65 @@ class IspBandwidthBillingTest extends TestCase
         $this->assertEquals(0, $customer->fresh()->bandwidth_access_blocked);
         $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
     }
+
+    public function test_partner_migration_resumes_mysql_partial_schema_without_losing_data(): void
+    {
+        [$parent, $branch] = $this->partnerSetup();
+        $period = \App\Isp\Models\ServicePeriod::firstOrFail();
+        $settlement = \App\Isp\Models\PartnerSettlement::create(['parent_branch_id' => $parent->id,
+            'branch_id' => $branch->id, 'amount' => 100, 'reference' => 'PRESERVED', 'status' => 'confirmed']);
+
+        foreach ([false, true] as $existingForeignKeys) {
+            // Depending on DDL statement order, MySQL may already have added
+            // the foreign keys before the overlong unique index failed.
+            Schema::drop('isp_partner_settlement_allocations');
+            Schema::create('isp_partner_settlement_allocations', function (Blueprint $table) use ($existingForeignKeys): void {
+                $table->id();
+                if ($existingForeignKeys) {
+                    $table->foreignId('settlement_id')->constrained('isp_partner_settlements')->restrictOnDelete();
+                    $table->foreignId('service_period_id')->constrained('isp_service_periods')->restrictOnDelete();
+                } else {
+                    $table->unsignedBigInteger('settlement_id');
+                    $table->unsignedBigInteger('service_period_id');
+                }
+                $table->decimal('amount', 12, 2);
+            });
+            DB::table('isp_partner_settlement_allocations')->insert(['settlement_id' => $settlement->id,
+                'service_period_id' => $period->id, 'amount' => 100]);
+            $migration = require database_path('migrations/2026_12_29_000001_add_isp_partner_sharing.php');
+            $migration->up();
+            $migration->up();
+
+            $this->assertTrue(Schema::hasIndex('isp_partner_settlement_allocations', ['settlement_id', 'service_period_id'], 'unique'));
+            $this->assertCount(2, Schema::getForeignKeys('isp_partner_settlement_allocations'));
+            $this->assertDatabaseHas('isp_partner_settlement_allocations', ['settlement_id' => $settlement->id, 'amount' => 100]);
+            $this->assertDatabaseHas('isp_service_periods', ['id' => $period->id, 'parent_share' => 600]);
+            $this->assertDatabaseHas('isp_partner_settlements', ['id' => $settlement->id, 'reference' => 'PRESERVED']);
+            $this->assertSame($parent->id, $branch->fresh()->parent_branch_id);
+        }
+    }
+
+    public function test_partner_migration_mysql_ddl_uses_identifiers_within_mysql_limit(): void
+    {
+        $originalSchema = Schema::getFacadeRoot();
+        $connection = new \Illuminate\Database\MySqlConnection(
+            fn () => throw new \RuntimeException('DDL compilation must not connect to a database.'),
+            'migration_test', '', ['version' => '8.0.36']
+        );
+        try {
+            Schema::swap($connection->getSchemaBuilder());
+            $queries = $connection->pretend(function (): void {
+                (require database_path('migrations/2026_12_29_000001_add_isp_partner_sharing.php'))->up();
+            });
+        } finally {
+            Schema::swap($originalSchema);
+        }
+        $this->assertStringContainsString('isp_partner_alloc_period_unique', implode("\n", array_column($queries, 'query')));
+        foreach ($queries as $query) {
+            preg_match_all('/`([^`]+)`/', $query['query'], $identifiers);
+            foreach ($identifiers[1] as $identifier) {
+                $this->assertLessThanOrEqual(64, strlen($identifier), 'Overlong MySQL identifier: '.$identifier);
+            }
+        }
+    }
 }

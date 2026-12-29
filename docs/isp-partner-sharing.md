@@ -4,6 +4,12 @@ An existing **Bandwidth Only** branch is the parent bandwidth partner (A). Creat
 
 Run the normal database migrations before serving the updated application. The additive migration is `2026_12_29_000001_add_isp_partner_sharing.php`. It creates no service charges or settlements for existing customers. A populated standard branch cannot be silently converted to a sub-branch, and a sub-branch with customers or financial history cannot be reparented or converted. Configure a new sub-branch for new service instead. History is retained when an administrator deletes a customer or panel user.
 
+If an earlier MySQL attempt failed because the allocation unique-index name was too long, deploy the corrected version of this same migration and rerun it. MySQL may have retained the tables and branch columns from the failed attempt. The corrected migration preserves them, adds the short allocation unique index, and fills in missing allocation foreign keys without duplicating existing constraints. No table deletion or rollback is needed:
+
+```sh
+php artisan migrate --path=database/migrations/2026_12_29_000001_add_isp_partner_sharing.php --force
+```
+
 ## Customer service and sharing
 
 - Creating an active B customer records the first 30-day inclusive service period and sharing snapshot. A suspended customer gets its initial record when first activated. Router-device purchases retain their existing separate payment flow.
