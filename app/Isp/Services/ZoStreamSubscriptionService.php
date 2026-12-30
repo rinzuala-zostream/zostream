@@ -2,6 +2,7 @@
 
 namespace App\Isp\Services;
 
+use App\Http\Controllers\CashFreeController;
 use App\Http\Controllers\New\SubscriptionController;
 use App\Isp\Models\Customer;
 use App\Isp\Models\Package;
@@ -29,7 +30,7 @@ class ZoStreamSubscriptionService
             throw new RuntimeException('The customer does not have a payable package.');
         }
         $packageAmount = (float) $package->price;
-        $ottDeduction = max(0, (float) ($customer->branch?->ott_deduction ?? 0));
+        $ottDeduction = $package->includesZoStream() ? max(0, (float) ($customer->branch?->ott_deduction ?? 0)) : 0;
         $operatorPercentage = min(100, max(0, (float) ($customer->branch?->operator_percentage
             ?? config('services.zostream_subscription.operator_percentage', 20))));
         if ($customer->branch?->isBandwidthOnly()) {
@@ -45,6 +46,10 @@ class ZoStreamSubscriptionService
         }
         if (blank($customer->phone)) {
             throw new RuntimeException('The customer phone number is required for ZoStream payment.');
+        }
+
+        if (! $package->includesZoStream()) {
+            return $this->createInternetOrder($customer, $payableAmount);
         }
 
         $request = Request::create('/api/v4/external/subscription-history', 'POST', [
@@ -84,8 +89,46 @@ class ZoStreamSubscriptionService
         return $data;
     }
 
+    private function createInternetOrder(Customer $customer, float $amount): array
+    {
+        $request = new Request([
+            'order_id' => 'isp_net_'.Str::lower((string) Str::ulid()),
+            'order_amount' => round($amount, 2),
+            'order_currency' => 'INR',
+            'customer_details' => [
+                'customer_id' => 'isp_customer_'.$customer->id,
+                'customer_phone' => substr(preg_replace('/\\D+/', '', (string) $customer->phone) ?: '', -10),
+                'customer_name' => $customer->name,
+            ],
+            'order_meta' => ['notify_url' => route('isp.cashfree.webhook')],
+            'order_note' => 'ISP internet renewal',
+        ]);
+        $request->headers->set('X-CF-Env', (string) config('cashfree.env', 'SANDBOX'));
+        $response = app(CashFreeController::class)->createOrder($request);
+        $data = $response->getData(true);
+        if (! $response->isSuccessful() || data_get($data, 'status') !== 'success'
+            || blank(data_get($data, 'data.order_id')) || blank(data_get($data, 'data.payment_session_id'))) {
+            throw new RuntimeException('Internet payment order creation failed.');
+        }
+        $order = data_get($data, 'data.raw', []);
+        if ((int) round(((float) ($order['order_amount'] ?? 0)) * 100) !== (int) round($amount * 100)
+            || strtoupper((string) ($order['order_currency'] ?? '')) !== 'INR') {
+            throw new RuntimeException('Cashfree returned an unexpected amount or currency.');
+        }
+
+        return [
+            'status' => 'success',
+            'cashfree_order' => $order + ['order_id' => data_get($data, 'data.order_id')],
+            'payment_session_id' => data_get($data, 'data.payment_session_id'),
+        ];
+    }
+
     public function activateComplimentaryAccess(Customer $customer): array
     {
+        if ($customer->package && ! $customer->package->includesZoStream()) {
+            return ['user_id' => null, 'user_created' => false, 'subscriptions' => []];
+        }
+
         $phone = substr(preg_replace('/\D+/', '', (string) $customer->phone) ?: '', -10);
         if (strlen($phone) !== 10) {
             throw new RuntimeException('A valid 10-digit customer phone number is required for ZoStream access.');

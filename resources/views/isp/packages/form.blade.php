@@ -23,6 +23,15 @@
             <label><span>Validity</span><div class="editor-input-suffix"><input type="number" min="1" name="validity_days" value="{{ old('validity_days', $package->validity_days ?: 30) }}" required><b>days</b></div></label>
         </div>
     </div>
+    <div class="editor-section">
+        <div class="editor-section-copy"><span>03</span><div><strong>Zo Stream access</strong><small>Choose the streaming benefit included with this package.</small></div></div>
+        <div class="editor-fields">
+            <label><span>Package includes</span><select name="includes_zostream" required>
+                <option value="1" @selected((string) old('includes_zostream', $package->includesZoStream() ? '1' : '0') === '1')>Internet + Zo Stream Mobile and TV</option>
+                <option value="0" @selected((string) old('includes_zostream', $package->includesZoStream() ? '1' : '0') === '0')>Internet only</option>
+            </select><small>Internet only skips Zo Stream activation and OTT deduction. Existing streaming access continues until its expiry.</small></label>
+        </div>
+    </div>
     <div class="editor-footer">
         <label class="editor-toggle"><input type="checkbox" name="is_active" value="1" @checked(old('is_active', $package->exists ? $package->is_active : true))><span></span><div><strong>Package active</strong><small>Available when adding or editing customers.</small></div></label>
         <div><a class="button secondary" href="{{ route('isp.packages.index') }}">Cancel</a><button class="button primary">Save package</button></div>

@@ -173,6 +173,7 @@ class PaymentController extends Controller
                 'customer_id' => $customer->id,
                 'package_id' => $package->id,
                 'external_order_id' => $order['order_id'],
+                'includes_zostream' => $package->includesZoStream(),
                 'gateway' => 'cashfree',
                 'razorpay_key_id' => null,
                 'payment_session_id' => $external['payment_session_id'],
@@ -474,7 +475,9 @@ class PaymentController extends Controller
 
         $activationError = null;
         try {
-            $zostreamPayments->processExternalOrderPayments($checkout->external_order_id, 'cashfree');
+            if ($checkout->includes_zostream ?? true) {
+                $zostreamPayments->processExternalOrderPayments($checkout->external_order_id, 'cashfree');
+            }
         } catch (Throwable $e) {
             report($e);
             $activationError = $e->getMessage();
@@ -553,7 +556,9 @@ class PaymentController extends Controller
     private function paymentAmounts(Customer $customer, Package $package): array
     {
         $packageAmount = round((float) $package->price, 2);
-        $ottDeduction = round(max(0, (float) ($customer->branch?->ott_deduction ?? 0)), 2);
+        $ottDeduction = $package->includesZoStream()
+            ? round(max(0, (float) ($customer->branch?->ott_deduction ?? 0)), 2)
+            : 0;
         $operatorPercentage = round(min(100, max(0, (float) ($customer->branch?->operator_percentage
             ?? config('services.zostream_subscription.operator_percentage', 20)))), 2);
         if ($customer->branch?->isBandwidthOnly()) {

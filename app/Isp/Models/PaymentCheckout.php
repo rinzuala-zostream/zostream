@@ -13,7 +13,7 @@ class PaymentCheckout extends Model
         'distributable_amount', 'operator_percentage', 'operator_commission',
         'amount', 'currency', 'status',
         'razorpay_payment_id', 'gateway_payment_id', 'razorpay_signature', 'renew',
-        'notes', 'external_response', 'paid_at',
+        'notes', 'external_response', 'paid_at', 'includes_zostream',
     ];
 
     protected function casts(): array
@@ -26,6 +26,7 @@ class PaymentCheckout extends Model
             'operator_commission' => 'decimal:2',
             'amount' => 'decimal:2',
             'renew' => 'boolean',
+            'includes_zostream' => 'boolean',
             'external_response' => 'array',
             'paid_at' => 'datetime',
         ];

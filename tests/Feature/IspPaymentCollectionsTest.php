@@ -45,6 +45,7 @@ class IspPaymentCollectionsTest extends TestCase
             $table->timestamps();
         });
         Schema::create('packages', function (Blueprint $table): void {
+            $table->boolean('includes_zostream')->default(true);
             $table->id();
             $table->string('name');
             $table->string('mikrotik_profile')->nullable();
@@ -100,6 +101,45 @@ class IspPaymentCollectionsTest extends TestCase
 
         CarbonImmutable::setTestNow();
         parent::tearDown();
+    }
+
+    public function test_admin_can_create_and_change_a_package_streaming_benefit(): void
+    {
+        $admin = User::create(['name' => 'Admin', 'email' => 'package-admin@example.test',
+            'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $this->actingAs($admin, 'isp')->get(route('isp.packages.create'))
+            ->assertOk()->assertSee('Internet only')->assertSee('Internet + Zo Stream Mobile and TV');
+        $data = ['name' => 'Internet 30', 'mikrotik_profile' => 'internet-30', 'price' => 500,
+            'validity_days' => 30, 'is_active' => 1, 'includes_zostream' => 0];
+        $this->post(route('isp.packages.store'), $data)->assertRedirect(route('isp.packages.index'));
+        $package = \App\Isp\Models\Package::firstOrFail();
+        $this->assertFalse($package->includesZoStream());
+        $this->get(route('isp.packages.index'))->assertOk()->assertSee('Internet only');
+        $this->put(route('isp.packages.update', $package), array_replace($data, ['includes_zostream' => 1]))
+            ->assertRedirect(route('isp.packages.index'));
+        $this->assertTrue($package->fresh()->includesZoStream());
+        $this->put(route('isp.packages.update', $package), array_replace($data, ['includes_zostream' => 'invalid']))
+            ->assertSessionHasErrors('includes_zostream');
+    }
+
+    public function test_cash_renewal_of_internet_only_package_has_no_ott_deduction(): void
+    {
+        $branch = DB::table('branches')->insertGetId(['name' => 'Branch', 'operator_percentage' => 20, 'ott_deduction' => 100]);
+        $package = DB::table('packages')->insertGetId(['name' => 'Internet only', 'price' => 500, 'includes_zostream' => false]);
+        $customer = DB::table('customers')->insertGetId(['name' => 'Internet Customer', 'username' => 'net-only',
+            'branch_id' => $branch, 'package_id' => $package, 'expires_at' => today()->subDay()]);
+        $admin = User::create(['name' => 'Admin', 'email' => 'internet-admin@example.test',
+            'password' => 'password123', 'role' => 'admin', 'is_active' => true]);
+        $this->mock(RadiusService::class)->shouldReceive('syncCustomer')->twice()
+            ->andReturn(['active' => true, 'disconnected' => 0]);
+        $this->actingAs($admin, 'isp')->post(route('isp.payments.store'), [
+            'customer_id' => $customer, 'method' => 'cash',
+        ])->assertSessionHas('success');
+        $this->assertDatabaseHas('payments', ['customer_id' => $customer, 'ott_deduction' => 0,
+            'distributable_amount' => 500, 'operator_commission' => 100, 'amount' => 400]);
+        $this->assertSame(today()->addDays(30)->toDateString(), Customer::findOrFail($customer)->expires_at->toDateString());
+        $this->get(route('isp.payments.index', ['view' => 'collect']))->assertOk()
+            ->assertSee('data-includes-zostream="0"', false);
     }
 
     public function test_collections_are_filtered_by_month_compared_and_scoped_to_the_operator_branch(): void

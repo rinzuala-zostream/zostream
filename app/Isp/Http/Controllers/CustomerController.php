@@ -256,7 +256,9 @@ class CustomerController extends Controller
             return back()->withInput()->with('error', $e->getMessage());
         }
 
-        $message = 'Customer created; ZoStream Mobile and TV access activated.';
+        $message = $result['customer']->package?->includesZoStream()
+            ? 'Customer created; ZoStream Mobile and TV access activated.'
+            : 'Customer created with internet only access.';
         $warnings = array_filter([$result['sync_error'], $result['activation_error']]);
         if ($warnings) {
             return redirect()->route('isp.customers.index')->with(
@@ -388,7 +390,8 @@ class CustomerController extends Controller
         $warnings = array_filter([$result['sync_error'], $result['activation_error']]);
         session()->flash($warnings ? 'warning' : 'success', $warnings
             ? $message.' Follow-up needs a retry: '.implode(' ', $warnings)
-            : $message.' ZoStream Mobile and TV access activated.');
+            : $message.($result['customer']->package?->includesZoStream()
+                ? ' ZoStream Mobile and TV access activated.' : ' Internet only access.'));
 
         return response()->json([
             'message' => $message,

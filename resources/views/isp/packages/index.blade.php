@@ -29,6 +29,7 @@
                 <div>
                     <h3>{{ $package->name }}</h3>
                     <code>{{ $package->mikrotik_profile }}</code>
+                    <small>{{ $package->includesZoStream() ? 'Internet + Zo Stream' : 'Internet only' }}</small>
                 </div>
                 <span class="module-state {{ $package->is_active ? '' : 'disabled' }}"><i></i>{{ $package->is_active ? 'Active' : 'Hidden' }}</span>
             </header>

@@ -8,6 +8,7 @@ use App\Isp\Models\Customer;
 use App\Isp\Models\CustomerOnboarding;
 use App\Isp\Models\PaymentCheckout;
 use App\Isp\Services\CustomerOnboardingService;
+use App\Isp\Services\RadiusService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -85,6 +86,7 @@ class IspCashfreeWebhookTest extends TestCase
             $table->timestamps();
         });
         Schema::create('payment_checkouts', function (Blueprint $table): void {
+            $table->boolean('includes_zostream')->default(true);
             $table->id();
             $table->unsignedBigInteger('user_id');
             $table->unsignedBigInteger('customer_id');
@@ -201,6 +203,42 @@ class IspCashfreeWebhookTest extends TestCase
         $first->assertOk()->assertJsonPath('already_processed', false);
         $this->sendSignedWebhook()->assertOk()->assertJsonPath('already_processed', true);
 
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseHas('payment_checkouts', [
+            'external_order_id' => 'isp_cashfree_webhook_1',
+            'status' => 'paid',
+            'gateway_payment_id' => '123456789',
+        ]);
+    }
+
+    public function test_internet_only_webhook_skips_activation_on_first_payment_and_retry(): void
+    {
+        PaymentCheckout::query()->update(['includes_zostream' => false, 'renew' => true]);
+        $this->mock(RadiusService::class)->shouldReceive('syncCustomer')->twice()
+            ->andReturn(['active' => true, 'disconnected' => 0]);
+        $cashfree = $this->mock(CashFreeController::class);
+        $cashfree->shouldReceive('checkPayment')->twice()->andReturn(response()->json([
+            'success' => true,
+            'data' => [
+                'order' => [
+                    'order_id' => 'isp_cashfree_webhook_1',
+                    'order_amount' => 399.2,
+                    'order_currency' => 'INR',
+                ],
+                'payments' => [[
+                    'cf_payment_id' => '123456789',
+                    'payment_status' => 'SUCCESS',
+                ]],
+            ],
+        ]));
+        $zostream = $this->mock(ZoStreamPaymentController::class);
+        $zostream->shouldNotReceive('processExternalOrderPayments');
+
+        $first = $this->sendSignedWebhook();
+        $first->assertOk()->assertJsonPath('already_processed', false);
+        $this->sendSignedWebhook()->assertOk()->assertJsonPath('already_processed', true);
+
+        $this->assertSame(today()->addDays(30)->toDateString(), Customer::findOrFail(1)->expires_at->toDateString());
         $this->assertDatabaseCount('payments', 1);
         $this->assertDatabaseHas('payment_checkouts', [
             'external_order_id' => 'isp_cashfree_webhook_1',

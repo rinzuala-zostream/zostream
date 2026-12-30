@@ -11,11 +11,16 @@ class Package extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'mikrotik_profile', 'rate_limit', 'price', 'validity_days', 'is_active'];
+    protected $fillable = ['name', 'mikrotik_profile', 'rate_limit', 'price', 'validity_days', 'is_active', 'includes_zostream'];
 
     protected function casts(): array
     {
-        return ['price' => 'decimal:2', 'is_active' => 'boolean'];
+        return ['price' => 'decimal:2', 'is_active' => 'boolean', 'includes_zostream' => 'boolean'];
+    }
+
+    public function includesZoStream(): bool
+    {
+        return $this->includes_zostream ?? true;
     }
 
     public function customers(): HasMany

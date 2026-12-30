@@ -95,6 +95,7 @@ class PackageController extends Controller
             'price' => ['required', 'numeric', 'min:0'],
             'validity_days' => ['required', 'integer', 'between:1,3650'],
             'is_active' => ['nullable', 'boolean'],
+            'includes_zostream' => ['required', 'boolean'],
         ]) + ['is_active' => $request->boolean('is_active')];
     }
 }
