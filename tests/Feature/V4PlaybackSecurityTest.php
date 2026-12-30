@@ -841,7 +841,13 @@ class V4PlaybackSecurityTest extends TestCase
         $this->assertSame(0, ActiveStream::count());
     }
 
-    public function test_desktop_otp_login_persists_the_os_and_shares_a_desktop_owner(): void
+    public static function otpStorageFormats(): array
+    {
+        return [['legacy', false], ['keyed', false], ['keyed', true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('otpStorageFormats')]
+    public function test_desktop_otp_login_persists_the_os_and_shares_a_desktop_owner(string $format, bool $legacyController): void
     {
         Schema::table('n_devices', fn (Blueprint $table) => $table->string('platform')->nullable());
         Schema::table('user', function (Blueprint $table) {
@@ -865,9 +871,15 @@ class V4PlaybackSecurityTest extends TestCase
             $tokens,
             Mockery::mock(\App\Http\Controllers\New\DeviceController::class),
         );
+        if ($legacyController) {
+            $otp = new \App\Http\Controllers\VerifyOTPController($otp);
+        }
+        config(['app.key' => 'base64:'.base64_encode(str_repeat('t', 32))]);
         foreach (['windows', 'macos'] as $platform) {
             DB::table('otp_requests')->insert([
-                'user_id' => 'user-a', 'otp_code' => \Illuminate\Support\Facades\Hash::make('765432'),
+                'user_id' => 'user-a', 'otp_code' => $format === 'keyed'
+                    ? \App\Services\OtpCodeHasher::make('765432', 'user-a')
+                    : \Illuminate\Support\Facades\Hash::make('765432'),
                 'expires_at' => now()->addMinutes(5),
             ]);
             $request = Request::create('/', 'POST', [
@@ -881,6 +893,7 @@ class V4PlaybackSecurityTest extends TestCase
             $this->assertDatabaseHas('n_devices', [
                 'device_token' => $platform.'-install', 'device_type' => 'desktop', 'platform' => $platform,
             ]);
+            $this->assertSame(404, $otp->verify($request)->getStatusCode());
         }
         $this->assertSame(0, DB::table('otp_requests')->count());
         $this->assertSame(1, Devices::where('device_type', 'desktop')->where('is_owner_device', true)->count());

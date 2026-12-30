@@ -6,7 +6,7 @@ use App\Models\OTPRequestModel;
 use App\Models\UserModel;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
+use App\Services\OtpCodeHasher;
 use Illuminate\Support\Facades\Log;
 
 class RequestOTPController extends Controller
@@ -89,8 +89,8 @@ class RequestOTPController extends Controller
             }
 
             // 🔐 Generate OTP
-            $otp = rand(100000, 999999);
-            $otpHash = Hash::make($otp);
+            $otp = random_int(100000, 999999);
+            $otpHash = OtpCodeHasher::make((string) $otp, (string) $user->uid);
             $expiry = now()->addMinutes(5);
 
             // 🔁 Update or create OTP request

@@ -14,7 +14,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\Hash;
+use App\Services\OtpCodeHasher;
 use Illuminate\Support\Facades\Log;
 use Exception;
 use Illuminate\Support\Facades\Redis;
@@ -153,8 +153,8 @@ class OTPController extends Controller
             }
 
             // 🔢 Generate OTP
-            $otp = rand(100000, 999999);
-            $otpHash = Hash::make($otp);
+            $otp = random_int(100000, 999999);
+            $otpHash = OtpCodeHasher::make((string) $otp, (string) $user->uid);
             $expiry = now()->addMinutes(5);
 
             // 🔁 Store OTP
@@ -302,8 +302,8 @@ class OTPController extends Controller
                 return response()->json(['status' => 'error', 'message' => 'No phone available to send OTP']);
             }
 
-            $otp = rand(100000, 999999);
-            $otpHash = Hash::make($otp);
+            $otp = random_int(100000, 999999);
+            $otpHash = OtpCodeHasher::make((string) $otp, (string) $user->uid);
             $expiry = now()->addMinutes(5);
 
             OTPRequestModel::updateOrCreate(
@@ -399,7 +399,7 @@ class OTPController extends Controller
                 }
 
                 // ❌ Check OTP hash
-                if (!Hash::check($otp, $otpRequest->otp_code)) {
+                if (!OtpCodeHasher::check($otp, $otpRequest->otp_code, (string) $userId)) {
                     return response()->json(['status' => 'error', 'message' => 'Invalid OTP'], 400);
                 }
 
@@ -572,7 +572,7 @@ class OTPController extends Controller
 
         $otpRequest = OTPRequestModel::updateOrCreate(
             ['user_id' => $user->uid, 'is_verified' => 0],
-            ['otp_code' => Hash::make($otp), 'expires_at' => $expiresAt, 'updated_at' => now()]
+            ['otp_code' => OtpCodeHasher::make((string) $otp, (string) $user->uid), 'expires_at' => $expiresAt, 'updated_at' => now()]
         );
 
         try {
@@ -713,7 +713,7 @@ class OTPController extends Controller
             return response()->json(['status' => 'error', 'message' => 'OTP expired'], 400);
         }
 
-        if (!Hash::check($otp, $otpRequest->otp_code)) {
+        if (!OtpCodeHasher::check($otp, $otpRequest->otp_code, (string) $userId)) {
             return response()->json(['status' => 'error', 'message' => 'Invalid OTP'], 400);
         }
 
