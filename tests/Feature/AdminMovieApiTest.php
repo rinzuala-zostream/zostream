@@ -47,6 +47,97 @@ class AdminMovieApiTest extends TestCase
         }
     }
 
+    public function test_public_search_cache_reuses_normalized_queries_between_users_and_isolates_visibility(): void
+    {
+        DB::table('movie')->insert([
+            ['id' => 'cache-mizo', 'title' => 'Cache Mizo', 'status' => 'Published', 'isMizo' => true, 'isChildMode' => true, 'isAgeRestricted' => false],
+            ['id' => 'cache-other', 'title' => 'Cache Other', 'status' => 'Published', 'isMizo' => false, 'isChildMode' => true, 'isAgeRestricted' => false],
+            ['id' => 'cache-adult', 'title' => 'Cache Adult', 'status' => 'Published', 'isMizo' => true, 'isChildMode' => false, 'isAgeRestricted' => true],
+        ]);
+        $first = $this->getJson('/api/v4/catalog/items/search?q=cache&user_id=first')->assertOk()->json('data');
+        $this->assertCount(2, $first);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $warm = $this->getJson('/api/v4/catalog/items/search?'.http_build_query(['q' => ' CACHE ', 'user_id' => 'second']))
+            ->assertOk()->json('data');
+        $this->assertSame($first, $warm);
+        $this->assertSame([], array_values(array_filter(DB::getQueryLog(), fn ($entry) =>
+            str_contains(strtolower($entry['query']), 'from "movie"')
+        )));
+        DB::disableQueryLog();
+        $this->getJson('/api/v4/catalog/items/search?q=cache')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', 'cache-mizo');
+        $this->getJson('/api/v4/catalog/items/search?q=cache&user_id=first&age_restriction=true')
+            ->assertOk()->assertJsonCount(3, 'data');
+        $this->withHeader('X-Mode', 'kids')->getJson('/api/v4/catalog/items/search?q=cache&user_id=first&age_restriction=true')
+            ->assertOk()->assertJsonCount(2, 'data');
+    }
+
+    public function test_search_cache_invalidates_cached_misses_and_results_after_catalog_edits(): void
+    {
+        DB::connection()->getPdo()->sqliteCreateFunction('SOUNDEX', fn ($value) => soundex((string) $value));
+        $url = '/api/v4/catalog/items/search?q=cache';
+        $this->getJson($url)->assertNotFound();
+        $movie = \App\Models\MovieModel::create([
+            'id' => 'cache-new', 'title' => 'Cache new', 'status' => 'Published', 'isEnable' => true, 'isMizo' => true,
+        ]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.0.id', 'cache-new');
+        $movie->update(['status' => 'Draft']);
+        $this->getJson($url)->assertNotFound();
+    }
+
+    public function test_search_cache_keeps_pages_separate(): void
+    {
+        for ($number = 1; $number <= 25; $number++) {
+            DB::table('movie')->insert([
+                'id' => 'cache-'.$number, 'title' => sprintf('Cache %02d', $number), 'status' => 'Published',
+            ]);
+        }
+        $this->getJson('/api/v4/catalog/items/search?q=cache&page=1')
+            ->assertOk()->assertJsonCount(20, 'data')->assertJsonPath('data.0.id', 'cache-1');
+        $this->getJson('/api/v4/catalog/items/search?q=cache&page=2')
+            ->assertOk()->assertJsonCount(5, 'data')->assertJsonPath('data.0.id', 'cache-21');
+        $this->getJson('/api/v4/catalog/items/search?q=cache&page=1')
+            ->assertOk()->assertJsonCount(20, 'data')->assertJsonPath('data.0.id', 'cache-1');
+    }
+
+    public function test_search_cache_retains_results_for_two_minutes_then_rebuilds(): void
+    {
+        config(['performance_cache.catalog_seconds' => 120]);
+        DB::table('movie')->insert(['id' => 'cached', 'title' => 'Cache old', 'status' => 'Published']);
+        $url = '/api/v4/catalog/items/search?q=cache';
+        $this->getJson($url)->assertOk()->assertJsonPath('data.0.title', 'Cache old');
+        // A direct import bypasses model invalidation; TTL still bounds reuse.
+        DB::table('movie')->where('id', 'cached')->update(['title' => 'Cache new']);
+        try {
+            $this->travel(61)->seconds();
+            $this->getJson($url)->assertOk()->assertJsonPath('data.0.title', 'Cache old');
+            $this->travel(60)->seconds();
+            $this->getJson($url)->assertOk()->assertJsonPath('data.0.title', 'Cache new');
+        } finally {
+            $this->travelBack();
+        }
+    }
+
+    public function test_search_cache_failure_preserves_the_database_fallback(): void
+    {
+        DB::table('movie')->insert(['id' => 'cached', 'title' => 'Cache fallback', 'status' => 'Published']);
+        \Illuminate\Support\Facades\Cache::shouldReceive('store')->once()->andThrow(new \RuntimeException('Cache unavailable'));
+        $this->getJson('/api/v4/catalog/items/search?q=cache')->assertOk()->assertJsonPath('data.0.id', 'cached');
+    }
+
+    public function test_admin_search_does_not_share_the_public_search_snapshot(): void
+    {
+        DB::table('movie')->insert([
+            ['id' => 'cache-public', 'title' => 'Cache public', 'status' => 'Published'],
+            ['id' => 'cache-draft', 'title' => 'Cache draft', 'status' => 'Draft'],
+        ]);
+        $this->getJson('/api/v4/catalog/items/search?q=cache')->assertOk()->assertJsonCount(1, 'data');
+        $this->withHeaders($this->adminHeaders())->getJson('/api/v4/admin/catalog/items/search?q=cache')
+            ->assertOk()->assertJsonPath('data.count', 2);
+        $this->getJson('/api/v4/catalog/items/search?q=cache')->assertOk()->assertJsonCount(1, 'data');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -91,8 +182,15 @@ class AdminMovieApiTest extends TestCase
             $table->boolean('isEnable')->default(true);
             $table->boolean('isMizo')->default(true);
             $table->boolean('isAgeRestricted')->default(false);
+            $table->boolean('isChildMode')->default(false);
             $table->boolean('isSeason')->default(false);
         });
+
+        Schema::create('movie_catalog_revisions', function (Blueprint $table) {
+            $table->unsignedTinyInteger('id')->primary();
+            $table->unsignedBigInteger('revision');
+        });
+        DB::table('movie_catalog_revisions')->insert(['id' => 1, 'revision' => 1]);
 
         Schema::create('trailers', function (Blueprint $table) {
             $table->id();

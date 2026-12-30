@@ -15,6 +15,74 @@ use Tests\TestCase;
 
 class AnalyticsDashboardReportTest extends TestCase
 {
+    public function test_long_historical_build_keeps_its_lock_beyond_five_minutes(): void
+    {
+        config(['performance_cache.reports' => [
+            'fresh_seconds' => 300, 'retain_seconds' => 1800, 'lock_seconds' => 1800,
+        ]]);
+        $cache = Cache::store();
+        $heldKey = null;
+        Cache::shouldReceive('get')->andReturnUsing(fn ($key) => $cache->get($key));
+        Cache::shouldReceive('put')->andReturnUsing(fn (...$args) => $cache->put(...$args));
+        Cache::shouldReceive('lock')->andReturnUsing(function ($key, $seconds) use ($cache, &$heldKey) {
+            $heldKey = $key;
+            return $cache->lock($key, $seconds);
+        });
+        $method = new \ReflectionMethod(AnalyticsReportController::class, 'cachedDashboardResponse');
+        try {
+            $result = $method->invoke(app(AnalyticsReportController::class), 'overview', Request::create('/reports', 'GET'), function () use ($cache, &$heldKey) {
+                $this->travel(301)->seconds();
+                $other = $cache->lock($heldKey, 1800);
+                $acquired = $other->get();
+                if ($acquired) {
+                    $other->release();
+                }
+                $this->assertFalse($acquired, 'A historical build must still exclude duplicate work after five minutes.');
+                return \App\Support\Api\V4Response::success(['count' => 1]);
+            })->getData(true);
+            $this->assertSame(1, $result['data']['count']);
+            $this->assertSame(300, $result['meta']['report_fresh_seconds']);
+            $this->assertFalse($result['meta']['report_stale']);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
+    public function test_extended_report_retention_remains_bounded_and_does_not_rebuild_fresh_results(): void
+    {
+        config(['performance_cache.reports' => [
+            'fresh_seconds' => 300, 'retain_seconds' => 1800, 'lock_seconds' => 1800,
+        ]]);
+        $method = new \ReflectionMethod(AnalyticsReportController::class, 'cachedDashboardResponse');
+        $controller = app(AnalyticsReportController::class);
+        $request = Request::create('/reports', 'GET');
+        $builds = 0;
+        $build = function () use (&$builds) {
+            return \App\Support\Api\V4Response::success(['count' => ++$builds]);
+        };
+        try {
+            $first = $method->invoke($controller, 'overview', $request, $build)->getData(true);
+            $this->travel(299)->seconds();
+            $this->assertSame($first, $method->invoke($controller, 'overview', $request, $build)->getData(true));
+            $this->assertSame(0, count(app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)));
+            $this->travel(1000)->seconds();
+            $stale = $method->invoke($controller, 'overview', $request, $build)->getData(true);
+            $this->assertSame(1, $builds);
+            $this->assertTrue($stale['meta']['report_stale']);
+            $this->assertSame($first['meta']['report_cache_expires_at'], $stale['meta']['report_cache_expires_at']);
+            // Do not run the pending background refresh: expiry still starts at
+            // the last successful build, rather than at a stale cache hit.
+            $this->travel(502)->seconds();
+            $fresh = $method->invoke($controller, 'overview', $request, $build)->getData(true);
+            $this->assertSame(2, $builds);
+            $this->assertFalse($fresh['meta']['report_stale']);
+            $this->assertNotSame($first['meta']['report_generated_at'], $fresh['meta']['report_generated_at']);
+        } finally {
+            app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
+            $this->travelBack();
+        }
+    }
+
     public function test_dashboard_cache_reuses_entire_overview_and_quality_without_database_queries(): void
     {
         Cache::flush();
@@ -233,6 +301,11 @@ class AnalyticsDashboardReportTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Keep the existing boundary cases as coverage of configurable policy.
+        config(['performance_cache.reports' => [
+            'fresh_seconds' => 60, 'retain_seconds' => 300,
+            'lock_seconds' => 300, 'failure_cooldown_seconds' => 15,
+        ]]);
         config(['database.connections.analytics' => [
             'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
         ]]);

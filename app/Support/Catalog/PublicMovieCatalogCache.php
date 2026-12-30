@@ -9,8 +9,6 @@ use Throwable;
 
 final class PublicMovieCatalogCache
 {
-    private const TTL_SECONDS = 30;
-
     /**
      * Cache serialized public catalog arrays by catalog revision and request
      * dimensions. A cache/lock failure falls back to the normal DB query.
@@ -28,11 +26,9 @@ final class PublicMovieCatalogCache
             ], JSON_THROW_ON_ERROR));
             $key = 'public-movie-catalog:v1:'.$identity;
 
-            if ($cache->has($key)) {
-                $cached = $cache->get($key);
-                if (is_array($cached)) {
-                    return $cached;
-                }
+            $cached = $cache->get($key);
+            if (is_array($cached)) {
+                return $cached;
             }
         } catch (Throwable $error) {
             report($error);
@@ -53,11 +49,9 @@ final class PublicMovieCatalogCache
                 &$builtValue,
                 &$buildError,
             ): array {
-                if ($cache->has($key)) {
-                    $cached = $cache->get($key);
-                    if (is_array($cached)) {
-                        return $cached;
-                    }
+                $cached = $cache->get($key);
+                if (is_array($cached)) {
+                    return $cached;
                 }
 
                 try {
@@ -69,7 +63,7 @@ final class PublicMovieCatalogCache
                     throw $error;
                 }
 
-                $cache->put($key, $builtValue, self::TTL_SECONDS);
+                $cache->put($key, $builtValue, max(1, (int) config('performance_cache.catalog_seconds', 120)));
 
                 return $builtValue;
             });

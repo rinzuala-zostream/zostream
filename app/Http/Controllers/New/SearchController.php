@@ -5,8 +5,10 @@ namespace App\Http\Controllers\New;
 use App\Http\Controllers\Controller;
 use App\Models\MovieModel;
 use App\Support\AdminAccess;
+use App\Support\Catalog\PublicMovieCatalogCache;
 use App\Support\MizoOnlyContent;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 
 class SearchController extends Controller
 {
@@ -28,35 +30,40 @@ class SearchController extends Controller
      */
     public function searchPublic(Request $request)
     {
-
-        // ✅ Parse query
-        $rawQuery = strtolower(trim(preg_replace('/\s+/', ' ', $request->query('q', ''))));
-        if (empty($rawQuery)) {
+        $query = strtolower(trim(preg_replace('/\s+/', ' ', $request->query('q', ''))));
+        if (empty($query)) {
             return response()->json(['error' => 'Search query is required.'], 400);
         }
 
-        // ✅ Boolean query parameters
-        $isEnableRequest = filter_var($request->query('is_enable', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-        $ageRestriction = filter_var($request->query('age_restriction', false), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-        $isEnableRequest = $isEnableRequest === null ? true : $isEnableRequest;
-        $ageRestriction = $ageRestriction === null ? false : $ageRestriction;
-
-        // ✅ Kids mode detection
-        $modeHeader = strtolower($request->header('X-Mode', ''));
-        $isKidsByHeader = $modeHeader === 'kids';
-        $isKidsByQuery = ($request->query('isChildMode') ?? 'false') === 'true';
-        $isKidsMode = $isKidsByHeader || $isKidsByQuery;
-
-        // ✅ Platform removed
-        $platform = '';
-
-        // ✅ Read user ID
+        $enabled = filter_var($request->query('is_enable', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        $age = filter_var($request->query('age_restriction', false), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
         $userId = MizoOnlyContent::userId($request);
+        $kidsMode = strtolower($request->header('X-Mode', '')) === 'kids'
+            || $request->query('isChildMode') === 'true';
+        $mizoOnly = empty($userId) || MizoOnlyContent::appliesTo($userId);
+        $payload = app(PublicMovieCatalogCache::class)->remember('movie-search', [
+            'query' => $query,
+            'page' => Paginator::resolveCurrentPage(),
+            'enabled_only' => $enabled ?? true,
+            'include_age_restricted' => $age ?? false,
+            'kids_mode' => $kidsMode,
+            'mizo_only' => $mizoOnly,
+        ], function () use ($query, $enabled, $age, $kidsMode, $mizoOnly): array {
+            $response = $this->buildPublicSearch($query, $enabled ?? true, $age ?? false, $kidsMode, $mizoOnly);
 
-        // ✅ Treat empty user ID same as Mizo-only user
-        // $onlyMizoUser = $userId === 'AW7ovVnTdgWuvE1Uke7QTQ5OEQt1';
-        $onlyMizoUser = empty($userId) || MizoOnlyContent::appliesTo($userId);
+            return ['status' => $response->getStatusCode(), 'body' => $response->getData(true)];
+        });
 
+        return response()->json($payload['body'], $payload['status']);
+    }
+
+    private function buildPublicSearch(
+        string $rawQuery,
+        bool $isEnableRequest,
+        bool $ageRestriction,
+        bool $isKidsMode,
+        bool $onlyMizoUser
+    ) {
         // ✅ Categories to hide (same default)
         $hiddenByPlatform = [
             '_default' => ['18+'],

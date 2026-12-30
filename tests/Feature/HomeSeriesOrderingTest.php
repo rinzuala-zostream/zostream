@@ -434,7 +434,7 @@ class HomeSeriesOrderingTest extends TestCase
 
         // Direct legacy writes without a revision bump still expire promptly.
         DB::table('movie')->where('id', 'newer-series')->update(['title' => 'After TTL']);
-        $this->travel(31)->seconds();
+        $this->travel(121)->seconds();
         $expired = $controller->filter($request)->getData(true);
         $this->assertSame('After TTL', $expired['data'][0]['title']);
         $this->travelBack();

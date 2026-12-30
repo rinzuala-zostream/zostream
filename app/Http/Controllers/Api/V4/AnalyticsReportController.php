@@ -750,6 +750,7 @@ class AnalyticsReportController extends Controller
 
     private function cachedDashboardResponse(string $report, Request $request, callable $build): JsonResponse
     {
+        $policy = $this->reportCachePolicy();
         // Authentication still runs on every request. Never reuse across filters,
         // pages, searches, dimensions or database configurations.
         $filters = $this->filters($request);
@@ -765,23 +766,23 @@ class AnalyticsReportController extends Controller
         ]));
         $snapshot = Cache::get($key);
         if (is_array($snapshot)) {
-            if ($snapshot['generated_at'] <= now()->timestamp - 60) {
+            if ($snapshot['generated_at'] <= now()->timestamp - $policy['fresh']) {
                 // Laravel runs this after sending the response. It still occupies
                 // an FPM worker; the shared lock prevents duplicate computations.
-                defer(function () use ($key, $build): void {
-                    Cache::lock($key.':refresh', 300)->get(function () use ($key, $build): void {
+                defer(function () use ($key, $build, $policy): void {
+                    Cache::lock($key.':refresh', $policy['lock'])->get(function () use ($key, $build, $policy): void {
                         $latest = Cache::get($key);
-                        if (is_array($latest) && $latest['generated_at'] > now()->timestamp - 60) {
+                        if (is_array($latest) && $latest['generated_at'] > now()->timestamp - $policy['fresh']) {
                             return;
                         }
                         if (Cache::get($key.':retry-after')) {
                             return;
                         }
                         try {
-                            $this->buildReportSnapshot($key, $build);
+                            $this->buildReportSnapshot($key, $build, $policy['retain']);
                         } catch (\Throwable $error) {
                             // A failing database must not be retried by every page view.
-                            Cache::put($key.':retry-after', true, 15);
+                            Cache::put($key.':retry-after', true, $policy['cooldown']);
                             report($error);
                         }
                     });
@@ -789,8 +790,8 @@ class AnalyticsReportController extends Controller
             }
         } else {
             try {
-                $snapshot = Cache::lock($key.':refresh', 300)->block(2, function () use ($key, $build): array {
-                    return Cache::get($key) ?? $this->buildReportSnapshot($key, $build);
+                $snapshot = Cache::lock($key.':refresh', $policy['lock'])->block(2, function () use ($key, $build, $policy): array {
+                    return Cache::get($key) ?? $this->buildReportSnapshot($key, $build, $policy['retain']);
                 });
             } catch (LockTimeoutException) {
                 throw new HttpResponseException(V4Response::error(
@@ -800,27 +801,32 @@ class AnalyticsReportController extends Controller
         }
         $body = $snapshot['body'];
         $body['meta']['report_generated_at'] = CarbonImmutable::createFromTimestampUTC($snapshot['generated_at'])->toIso8601String();
-        $body['meta']['report_stale'] = $snapshot['generated_at'] <= now()->timestamp - 60;
+        $body['meta']['report_stale'] = $snapshot['generated_at'] <= now()->timestamp - $policy['fresh'];
+        $body['meta']['report_fresh_seconds'] = $policy['fresh'];
+        $body['meta']['report_cache_expires_at'] = CarbonImmutable::createFromTimestampUTC(
+            $snapshot['generated_at'] + $policy['retain']
+        )->toIso8601String();
 
         return response()->json($body)->header('Cache-Control', 'private, no-store');
     }
 
-    private function buildReportSnapshot(string $key, callable $build): array
+    private function buildReportSnapshot(string $key, callable $build, int $retainSeconds): array
     {
         $response = $build();
         if (! $response->isSuccessful()) {
             throw new HttpResponseException($response);
         }
         $snapshot = ['body' => $response->getData(true), 'generated_at' => now()->timestamp];
-        // Retain the last successful result for at most five minutes. Failed
+        // Retain the last successful result for the configured window. Failed
         // refreshes never reset this deadline or replace it with an error.
-        Cache::put($key, $snapshot, 300);
+        Cache::put($key, $snapshot, $retainSeconds);
 
         return $snapshot;
     }
 
     private function cachedAggregate(string $key, callable $build): array
     {
+        $policy = $this->reportCachePolicy();
         $cached = Cache::get($key);
         if (is_array($cached)) {
             return $cached;
@@ -829,13 +835,26 @@ class AnalyticsReportController extends Controller
         try {
             // Only one worker computes an identical report, including its JSON
             // aggregates. Cache only complete, successful computations.
-            return Cache::lock($key.':refresh', 300)->block(2, fn (): array => Cache::remember($key, 60, $build)
+            return Cache::lock($key.':refresh', $policy['lock'])->block(2, fn (): array => Cache::remember($key, $policy['fresh'], $build)
             );
         } catch (LockTimeoutException) {
             $response = V4Response::error('REPORT_REFRESHING', 'This analytics report is being refreshed. Please retry shortly.', 503);
             $response->headers->set('Retry-After', '5');
             throw new HttpResponseException($response);
         }
+    }
+
+    private function reportCachePolicy(): array
+    {
+        $fresh = max(1, (int) config('performance_cache.reports.fresh_seconds', 300));
+        $retain = max($fresh + 1, (int) config('performance_cache.reports.retain_seconds', 1800));
+
+        return [
+            'fresh' => $fresh,
+            'retain' => $retain,
+            'lock' => max($retain, (int) config('performance_cache.reports.lock_seconds', 1800)),
+            'cooldown' => max(1, (int) config('performance_cache.reports.failure_cooldown_seconds', 60)),
+        ];
     }
 
     private function queryEventStats(array $filters): array
