@@ -21,6 +21,10 @@ class IspBandwidthBillingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->mock(\App\Isp\Services\ZoStreamSubscriptionService::class)
+            ->shouldReceive('activateComplimentaryAccess')->andReturn([]);
+        $this->app->make(\App\Isp\Services\ZoStreamSubscriptionService::class)
+            ->shouldReceive('phoneWarning')->andReturn(null);
         $this->travelTo(now()->setDate(2026, 11, 1)->startOfDay());
         Schema::create('branches', function (Blueprint $table): void {
             $table->id();
@@ -92,6 +96,7 @@ class IspBandwidthBillingTest extends TestCase
         (require database_path('migrations/2026_11_19_000001_add_bandwidth_billing.php'))->up();
         (require database_path('migrations/2026_11_19_000002_add_bandwidth_invoice_whatsapp_delivery.php'))->up();
         (require database_path('migrations/2026_12_29_000001_add_isp_partner_sharing.php'))->up();
+        (require database_path('migrations/2027_01_02_000001_allow_isp_renewals_with_same_expiry.php'))->up();
     }
 
     protected function tearDown(): void
@@ -595,13 +600,13 @@ class IspBandwidthBillingTest extends TestCase
         $this->assertDatabaseCount('isp_service_periods', 2);
         $renewal = \App\Isp\Models\ServicePeriod::latest('id')->firstOrFail();
         $this->assertSame('1000.00', $renewal->parent_share);
-        $this->assertSame('2026-12-01', $renewal->starts_on->toDateString());
-        $this->assertSame('2026-12-30', $customer->fresh()->expires_at->toDateString());
+        $this->assertSame('2026-11-01', $renewal->starts_on->toDateString());
+        $this->assertSame('2026-12-01', $customer->fresh()->expires_at->toDateString());
         $this->assertSame('600.00', $period->fresh()->parent_share);
         $this->assertDatabaseCount('bandwidth_invoices', 0);
     }
 
-    public function test_partner_expired_renewal_starts_today_and_keeps_manual_suspension(): void
+    public function test_partner_expired_renewal_starts_today_and_activates_service(): void
     {
         [, $branch, $package, $customer] = $this->partnerSetup();
         $customer->update(['status' => 'suspended']);
@@ -609,9 +614,9 @@ class IspBandwidthBillingTest extends TestCase
         $this->actingAs($this->user($branch), 'isp')->post(route('isp.partners.renew', $customer), [
             'package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid(),
         ])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('2027-02-08', $customer->fresh()->expires_at->toDateString());
-        $this->assertSame('suspended', $customer->fresh()->status);
-        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
+        $this->assertSame('2027-02-09', $customer->fresh()->expires_at->toDateString());
+        $this->assertSame('active', $customer->fresh()->status);
+        $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Cleartext-Password']);
     }
 
     public function test_parent_invoice_blocks_and_payment_restores_only_eligible_sub_branch_customers(): void
@@ -764,7 +769,7 @@ class IspBandwidthBillingTest extends TestCase
         $result = $service->createWithoutPayment(['branch_id' => $branch->id, 'package_id' => $package->id,
             'name' => 'New B customer', 'username' => 'new-b-customer', 'password' => 'secret', 'status' => 'active'], 'old', 0, null, $operator->id);
         $this->assertNull($result['sync_error']);
-        $this->assertSame('2026-11-30', $result['customer']->expires_at->toDateString());
+        $this->assertSame('2026-12-01', $result['customer']->expires_at->toDateString());
         $this->assertDatabaseHas('isp_service_periods', ['customer_id' => $result['customer']->id,
             'created_by' => $operator->id, 'service_value' => 1000, 'parent_share' => 600, 'branch_share' => 400]);
         $this->assertDatabaseCount('isp_service_periods', 2);
@@ -907,6 +912,7 @@ class IspBandwidthBillingTest extends TestCase
             Schema::swap($connection->getSchemaBuilder());
             $queries = $connection->pretend(function (): void {
                 (require database_path('migrations/2026_12_29_000001_add_isp_partner_sharing.php'))->up();
+        (require database_path('migrations/2027_01_02_000001_allow_isp_renewals_with_same_expiry.php'))->up();
             });
         } finally {
             Schema::swap($originalSchema);
@@ -1056,7 +1062,7 @@ class IspBandwidthBillingTest extends TestCase
         $this->actingAs($this->user($branch), 'isp')->post(route('isp.partners.renew', $customer), [
             'package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid(),
         ])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('2026-12-30', $customer->fresh()->expires_at->toDateString());
+        $this->assertSame('2026-12-31', $customer->fresh()->expires_at->toDateString());
         $this->assertDatabaseHas('radcheck', ['username' => $customer->username, 'attribute' => 'Cleartext-Password']);
         $this->assertDatabaseMissing('radcheck', ['username' => $customer->username, 'attribute' => 'Auth-Type', 'value' => 'Reject']);
         $this->assertDatabaseCount('isp_service_periods', 2);
@@ -1080,4 +1086,32 @@ class IspBandwidthBillingTest extends TestCase
         $this->artisan('isp:suspend-expired')->assertSuccessful();
         $this->assertSame('2026-11-30', $customer->fresh()->expiry_suspended_for->toDateString());
     }
+    public function test_bandwidth_renewal_defaults_to_today_plus_thirty_and_accepts_a_selected_date(): void
+    {
+        $branch = $this->branch();
+        $customer = $this->customer($branch, ['expires_at' => today()->addDays(90)]);
+        $this->actingAs($this->user($branch), 'isp')
+            ->post(route('isp.customers.renew', $customer))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(today()->addDays(30)->toDateString(), $customer->fresh()->expires_at->toDateString());
+        $this->post(route('isp.customers.renew', $customer), ['expires_at' => '2027-03-01'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('2027-03-01', $customer->fresh()->expires_at->toDateString());
+        $this->post(route('isp.customers.renew', $customer), ['expires_at' => '2026-10-01'])
+            ->assertSessionHasErrors('expires_at');
+    }
+
+    public function test_partner_optional_expiry_and_distinct_same_day_renewals_are_recorded(): void
+    {
+        [, $branch, $package, $customer] = $this->partnerSetup();
+        $this->actingAs($this->user($branch), 'isp');
+        foreach ([1, 2] as $attempt) {
+            $this->post(route('isp.partners.renew', $customer), [
+                'package_id' => $package->id, 'request_key' => (string) \Illuminate\Support\Str::uuid(),
+                'expires_at' => '2026-12-15',
+            ])->assertRedirect()->assertSessionHasNoErrors();
+        }
+        $this->assertSame('2026-12-15', $customer->fresh()->expires_at->toDateString());
+        $this->assertDatabaseCount('isp_service_periods', 3);
+    }
+
 }

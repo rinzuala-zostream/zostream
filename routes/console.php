@@ -84,3 +84,6 @@ Schedule::command('ppv:owner-settlements')
     ->hourly()
     ->timezone('Asia/Kolkata')
     ->withoutOverlapping(30);
+
+// Switch between paid and ISP benefits as their independent periods expire.
+Schedule::command('isp:reconcile-streaming-access')->everyMinute()->withoutOverlapping();

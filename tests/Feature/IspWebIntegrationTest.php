@@ -72,40 +72,26 @@ class IspWebIntegrationTest extends TestCase
         $this->get('/')->assertOk();
     }
 
-    public function test_isp_checkout_uses_cashfree_through_the_internal_zostream_subscription_flow(): void
+    public function test_isp_checkout_is_isolated_from_retail_subscription_orders(): void
     {
         config()->set('cashfree.env', 'SANDBOX');
-
         $package = new Package(['name' => 'Starter', 'price' => 499]);
-        $branch = new Branch(['operator_percentage' => 20, 'ott_deduction' => 0]);
         $customer = new Customer(['name' => 'Test Customer', 'phone' => '9876543210']);
+        $customer->id = 7;
         $customer->setRelation('package', $package);
-        $customer->setRelation('branch', $branch);
-
+        $customer->setRelation('branch', new Branch(['operator_percentage' => 20, 'ott_deduction' => 0]));
         $subscriptions = Mockery::mock(SubscriptionController::class);
-        $subscriptions->shouldReceive('storeExternalHistory')
-            ->once()
-            ->with(Mockery::on(function (Request $request): bool {
-                return $request->input('phone_number') === '9876543210'
-                    && (float) $request->input('amount') === 399.2
-                    && $request->input('gateway') === 'cashfree'
-                    && $request->header('X-CF-Env') === 'SANDBOX';
-            }))
-            ->andReturn(response()->json([
-                'status' => 'success',
-                'gateway' => 'cashfree',
-                'payment_session_id' => 'session_isp_test',
-                'cashfree_order' => [
-                    'order_id' => 'order_isp_test',
-                    'order_amount' => 399.2,
-                    'order_currency' => 'INR',
-                ],
-            ], 201));
-
-        $result = (new ZoStreamSubscriptionService($subscriptions))->createOrder($customer, $package);
-
-        $this->assertSame('order_isp_test', $result['cashfree_order']['order_id']);
-        $this->assertSame('session_isp_test', $result['payment_session_id']);
+        $subscriptions->shouldNotReceive('storeExternalHistory');
+        $this->app->instance(SubscriptionController::class, $subscriptions);
+        $this->mock(CashFreeController::class)->shouldReceive('createOrder')->once()
+            ->with(Mockery::on(fn (Request $request): bool => (float) $request->input('order_amount') === 399.2
+                && $request->input('order_meta.notify_url') === route('isp.cashfree.webhook')))
+            ->andReturn(response()->json(['status' => 'success', 'data' => [
+                'order_id' => 'isp_net_test', 'payment_session_id' => 'session_isp_test',
+                'raw' => ['order_id' => 'isp_net_test', 'order_amount' => 399.2, 'order_currency' => 'INR'],
+            ]]));
+        $result = (new ZoStreamSubscriptionService())->createOrder($customer, $package);
+        $this->assertSame('isp_net_test', $result['cashfree_order']['order_id']);
     }
 
     public function test_internet_only_checkout_skips_subscription_history_and_ott_deduction(): void
@@ -118,6 +104,7 @@ class IspWebIntegrationTest extends TestCase
         $customer->setRelation('branch', new Branch(['operator_percentage' => 20, 'ott_deduction' => 100]));
         $subscriptions = Mockery::mock(SubscriptionController::class);
         $subscriptions->shouldNotReceive('storeExternalHistory');
+        $this->app->instance(SubscriptionController::class, $subscriptions);
         $cashfree = $this->mock(CashFreeController::class);
         $cashfree->shouldReceive('createOrder')->once()
             ->with(Mockery::on(fn (Request $request): bool => (float) $request->input('order_amount') === 400.0
@@ -132,7 +119,7 @@ class IspWebIntegrationTest extends TestCase
                 ],
             ]));
 
-        $result = (new ZoStreamSubscriptionService($subscriptions))->createOrder($customer);
+        $result = (new ZoStreamSubscriptionService())->createOrder($customer);
         $this->assertSame('isp_net_test', $result['cashfree_order']['order_id']);
         $this->assertSame('internet_session', $result['payment_session_id']);
     }
@@ -141,7 +128,7 @@ class IspWebIntegrationTest extends TestCase
     {
         $customer = new Customer(['phone' => null]);
         $customer->setRelation('package', new Package(['includes_zostream' => false]));
-        $service = new ZoStreamSubscriptionService(Mockery::mock(SubscriptionController::class));
+        $service = new ZoStreamSubscriptionService();
         $this->assertSame([
             'user_id' => null, 'user_created' => false, 'subscriptions' => [],
         ], $service->activateComplimentaryAccess($customer));

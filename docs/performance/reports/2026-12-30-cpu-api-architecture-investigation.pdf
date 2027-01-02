@@ -1,0 +1,705 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Length 6340 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F2 22 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 746.00 Tm (Zo Stream CPU and API Architecture Investigation) Tj ET
+0.16 0.62 0.59 RG 1.5 w 42 740.64 m 553 740.64 l S
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 724.44 Tm (Date: 30 December 2026 Scope: Read-only source investigation across available backend and client workspaces. No) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 711.38 Tm (source, route, database, server configuration, or production infrastructure was changed.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 673.51 Tm (Scope and evidence) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 658.61 Tm (I inspected the Laravel API, available Android, iOS, Android TV, web, and desktop client workspaces, the) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 645.55 Tm (analytics SDK modules, and existing room-chat retirement notes. I treated request counts and CPU shares in the) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 632.48 Tm (request as production measurements. Source confirms request behavior, but those measurements alone do not) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 619.42 Tm (identify which installed client version sent a request.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 581.56 Tm (Findings at a glance) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 567.06 Tm (- `/api/v4/chat/unread` and `/api/v4/chat/rooms/join` are absent from the current Laravel API and current) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 554.76 Tm (Android/iOS app sources. Current source describes room chat and unread tracking as retired. Older installed) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 542.46 Tm (binaries may still call these paths.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 525.16 Tm (- A recorded Nginx rule returns 404 for both paths before Laravel. The retirement notes also record a later FPM) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 512.86 Tm (capture with zero requests for these paths. That avoids PHP work while still leaving client traffic and Nginx) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 500.56 Tm (logging. The active production vhost was not inspected during this investigation, so its current state is not) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 488.26 Tm (independently confirmed.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 470.96 Tm (- Current native analytics code uses a single foreground presence timer around once per minute. Android removes an) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 458.66 Tm (existing timer before starting one; iOS cancels the old task before starting another. I found no evidence of) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 446.36 Tm (duplicate timers in these implementations.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 429.06 Tm (- Repeated 401s are plausible with expired or revoked tokens. Android and iOS analytics presence sends use the) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 416.76 Tm (current bearer token and swallow failures; the foreground heartbeat continues. Their analytics transport does not) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 404.46 Tm (itself refresh a token after a 401.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 387.16 Tm (- `/api/v4/analytic/config` is polled every 15 seconds by the inspected Mac and Windows clients. That is a) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 374.86 Tm (confirmed avoidable request source: about four requests per minute per signed-in desktop client.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 357.56 Tm (- Each successful presence request does not read Firebase or write SQL in its controller. It validates the payload) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 345.26 Tm (and writes ephemeral presence to Redis using a pipeline. Authentication still looks up the bearer token in MySQL,) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 332.96 Tm (and route throttling uses the application cache/rate limiter.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 315.66 Tm (- The supplied five-hour counts equal roughly 90 requests/second across the five listed paths. The two retired) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 303.36 Tm (chat paths alone account for about 40 requests/second. If Nginx handles their 404s directly, that is mostly) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 291.06 Tm (edge/Nginx/logging load rather than PHP-FPM load.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 253.56 Tm (Current architecture) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 240.46 Tm (Client apps \(Android, iOS, Android TV, Web, Mac, Windows\)) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 230.46 Tm (-> Cloudflare -> Nginx on VPS -> PHP-FPM / Laravel) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 220.46 Tm (Laravel -> MySQL) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 210.46 Tm (Laravel -> Redis \(cache, rate limits, ephemeral presence\)) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 200.46 Tm (Laravel -> Firebase RTDB \(cached analytics collection flag\)) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 190.46 Tm () Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 180.46 Tm (Android and iOS also listen directly to Firebase RTDB config/analytics/enabled.) Tj ET
+BT /F3 7.4 Tf 0.13 0.22 0.26 rg 1 0 0 1 51.00 170.46 Tm (Streaming media uses its media origin/CDN, separate from API work.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 152.66 Tm (The API path through Cloudflare is consistent with the supplied Cloudflare timeout screenshot and production) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 139.59 Tm (context. I did not inspect live DNS, Cloudflare rules, cache policy, or the current Nginx vhost. The diagram) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 126.53 Tm (shows the reported path, not a newly verified edge configuration.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 1 of 7) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 7269 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 774.80 Tm (The active mobile authentication path visible in source is Laravel-issued opaque bearer tokens plus a) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 761.74 Tm (Device-Token. AuthTokenMiddleware looks the bearer token up in session_tokens; presence then checks that the) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 748.67 Tm (device header matches the token\222s device identity. I found no current mobile source evidence that Firebase) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 735.61 Tm (Authentication is the API authentication authority. Firebase RTDB is used for configuration/listener data,) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 722.54 Tm (including the analytics collection flag.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 684.68 Tm (Chat unread architecture) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 657.48 Tm (Who calls `/api/v4/chat/unread`?) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 643.91 Tm (I found no current source call to this exact path in the inspected Android, iOS, Android TV, web, or desktop) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 630.85 Tm (code. Current Android and iOS repositories also lack the retired room-chat implementation. The Laravel route) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 617.78 Tm (table has no /api/v4/chat/unread or /api/v4/chat/rooms/join route.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 599.72 Tm (The room-chat retirement note says room chat, private rooms, Watch Together, unread tracking, chat push jobs,) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 586.65 Tm (and publication transports were removed from the Laravel backend and Android/iOS/native desktop clients. It) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 573.59 Tm (also says web/TV had no room-chat implementation. The API route absence corroborates that statement in current) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 560.53 Tm (backend source. References: docs/room-chat-removal.txt, routes/api_v4.php.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 542.46 Tm (Because the live logs show a high volume of requests despite the current source absence, the likely source is) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 529.40 Tm (an older deployed client or a client build not represented by these workspace snapshots. The current logs as) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 516.33 Tm (provided do not identify app version or platform, so this cannot be proved from source.) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 485.97 Tm (Why do requests continue after HTTP 404?) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 472.40 Tm (A 404 does not automatically stop an app\222s timer. If an older client has a repeating poll and does not disable) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 459.34 Tm (that poll on a permanent 404, it will continue until the timer is stopped by lifecycle, logout, app update, or) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 446.27 Tm (another error policy. I did not find the responsible old client code, so its exact polling interval, lifecycle) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 433.21 Tm (behavior, retry policy, or duplicate-timer state cannot be confirmed.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 415.14 Tm (The repository has an exact-match Nginx snippet returning JSON 404 for both retired chat paths:) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 402.08 Tm (deploy/nginx/retired-room-chat.locations.conf. The existing investigation note records that this snippet was) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 389.02 Tm (applied on December 25 and that a later FPM sample contained zero retired-chat requests. It explicitly says the) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 375.95 Tm (Nginx rule removes PHP work, not client requests: docs/performance/retired-chat-cpu-finding.md.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 357.89 Tm (If that exact Nginx location is still active, the December 30 404 volume is not evidence that Laravel handled) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 344.82 Tm (those requests. It still consumes client network, Cloudflare/Nginx request handling, and potentially access-log) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 331.76 Tm (I/O.) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 301.40 Tm (Firebase RTDB unread-message architecture) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 287.83 Tm (There is no current Firebase RTDB unread-message architecture in the inspected active source. The room-chat) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 274.76 Tm (retirement note says unread tracking and chat Firebase dependencies were removed.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 261.70 Tm (tests/Feature/RoomChatRemovalTest.php checks that the chat_v1 Firebase rule is absent and that global Firebase) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 248.63 Tm (reads/writes remain denied.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 230.57 Tm (The Firebase RTDB analytics configuration listener is separate from chat unread state. Android and iOS clients) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 217.51 Tm (listen to config/analytics/enabled; the backend also reads that flag through a cached service-account) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 204.44 Tm (connection.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 186.38 Tm (Desktop documentation describes a newer HTTPS/WSS chat and unread design, but the corresponding) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 173.31 Tm (Chat.swift/Chat.cs source files were not present in the inspected desktop workspace. The Laravel API in this) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 160.25 Tm (workspace also contains no matching chat routes or ChatService. This is a repository/version inconsistency, not) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 147.19 Tm (evidence that Firebase currently powers unread messages. The desktop notes themselves say chat needs backend) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 134.12 Tm (HTTPS/WSS routes.) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 103.76 Tm (Can the old routes be removed or blocked safely?) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 90.19 Tm (For current checked-in client source, yes: no current client calls these retired paths, and the backend route) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 77.12 Tm (is already absent. The Nginx exact-path 404 is a reasonable compatibility response for old clients because it) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 64.06 Tm (preserves the existing 404 status while avoiding Laravel/PHP bootstrap.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 2 of 7) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 11803 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 774.80 Tm (It will not stop old clients from sending requests, and any room-chat feature in those old clients remains) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 761.74 Tm (unavailable. Do not remove or weaken unrelated auth, playback, subscription, or payment checks as part of this) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 748.67 Tm (cleanup.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 710.81 Tm (Analytics presence architecture) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 683.61 Tm (Clients, cadence, and lifecycle) Tj ET
+0.90 0.95 0.95 rg 42.00 660.05 105.00 19.19 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 660.05 105.00 19.19 re S
+BT /F2 7.35 Tf 0.08 0.24 0.26 rg 1 0 0 1 47.00 666.89 Tm (Client/source found) Tj ET
+0.90 0.95 0.95 rg 147.00 660.05 205.00 19.19 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 660.05 205.00 19.19 re S
+BT /F2 7.35 Tf 0.08 0.24 0.26 rg 1 0 0 1 152.00 666.89 Tm (Behavior in source) Tj ET
+0.90 0.95 0.95 rg 352.00 660.05 205.00 19.19 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 660.05 205.00 19.19 re S
+BT /F2 7.35 Tf 0.08 0.24 0.26 rg 1 0 0 1 357.00 666.89 Tm (Duplicate/retry observation) Tj ET
+0.98 0.99 0.99 rg 42.00 613.30 105.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 613.30 105.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 647.70 Tm (Android app + shared) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 638.51 Tm (Android SDK) Tj ET
+1 1 1 rg 147.00 613.30 205.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 613.30 205.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 647.70 Tm (Application startup initializes analytics. On first) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 638.51 Tm (foreground activity it sends immediately, then around) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 629.33 Tm (every 60 seconds with up to \26110 seconds jitter.) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 620.14 Tm (Background sends one offline update.) Tj ET
+0.98 0.99 0.99 rg 352.00 613.30 205.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 613.30 205.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 647.70 Tm (startPresenceHeartbeat\(\) removes the existing) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 638.51 Tm (runnable before posting it. One timer per SDK) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 629.33 Tm (instance. Presence send catches failures, while the) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 620.14 Tm (runnable schedules the next attempt.) Tj ET
+0.98 0.99 0.99 rg 42.00 566.55 105.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 566.55 105.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 600.95 Tm (iOS app + shared iOS SDK) Tj ET
+1 1 1 rg 147.00 566.55 205.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 566.55 205.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 600.95 Tm (Starts on app launch/foreground and sends around) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 591.76 Tm (every 60 seconds with \26110 seconds jitter. Sends) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 582.58 Tm (offline on background. Auth token changes notify the) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 573.39 Tm (runtime.) Tj ET
+0.98 0.99 0.99 rg 352.00 566.55 205.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 566.55 205.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 600.95 Tm (Starting cancels the old task; background cancels it.) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 591.76 Tm (Presence send errors are ignored and the loop) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 582.58 Tm (continues.) Tj ET
+0.98 0.99 0.99 rg 42.00 528.99 105.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 528.99 105.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 554.20 Tm (Generic TV SDK module) Tj ET
+1 1 1 rg 147.00 528.99 205.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 528.99 205.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 554.20 Tm (Presence sends immediately and then on a configured) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 545.01 Tm (timer, defaulting to 60 seconds with jitter.) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 535.83 Tm (Visibility and network events stop/restart the timer.) Tj ET
+0.98 0.99 0.99 rg 352.00 528.99 205.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 528.99 205.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 554.20 Tm (startPresence\(\) clears the previous timeout; start\(\)) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 545.01 Tm (stops old listeners/timers first.) Tj ET
+0.98 0.99 0.99 rg 42.00 500.61 105.00 28.38 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 500.61 105.00 28.38 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 516.64 Tm (Android TV project in) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 507.45 Tm (workspace) Tj ET
+1 1 1 rg 147.00 500.61 205.00 28.38 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 500.61 205.00 28.38 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 516.64 Tm (No /analytic/presence, analytics config, or) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 507.45 Tm (event-batch call found in app source.) Tj ET
+0.98 0.99 0.99 rg 352.00 500.61 205.00 28.38 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 500.61 205.00 28.38 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 516.64 Tm (The generic TV SDK exists separately, but its) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 507.45 Tm (integration into this Android TV app was not found.) Tj ET
+0.98 0.99 0.99 rg 42.00 463.05 105.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 463.05 105.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 488.26 Tm (Web Next.js project in) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 479.08 Tm (workspace) Tj ET
+1 1 1 rg 147.00 463.05 205.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 463.05 205.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 488.26 Tm (No analytics presence/config/event-batch integration) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 479.08 Tm (found.) Tj ET
+0.98 0.99 0.99 rg 352.00 463.05 205.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 463.05 205.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 488.26 Tm (No timer or retry behavior to attribute in this) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 479.08 Tm (repository. This does not rule out other web) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 469.89 Tm (deployments.) Tj ET
+0.98 0.99 0.99 rg 42.00 425.49 105.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 425.49 105.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 450.70 Tm (Mac desktop) Tj ET
+1 1 1 rg 147.00 425.49 205.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 425.49 205.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 450.70 Tm (Config polling runs every 15 seconds; presence is) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 441.51 Tm (sent when due according to the configured interval) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 432.33 Tm (\(default 60 seconds\) and on lifecycle changes.) Tj ET
+0.98 0.99 0.99 rg 352.00 425.49 205.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 425.49 205.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 450.70 Tm (One guarded poll task and an in-flight config guard.) Tj ET
+0.98 0.99 0.99 rg 42.00 397.11 105.00 28.38 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 397.11 105.00 28.38 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 413.14 Tm (Windows desktop) Tj ET
+1 1 1 rg 147.00 397.11 205.00 28.38 re f
+0.77 0.82 0.84 RG 0.45 w 147.00 397.11 205.00 28.38 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 413.14 Tm (Config polling runs every 15 seconds; presence is) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 152.00 403.95 Tm (sent when due and on lifecycle changes.) Tj ET
+0.98 0.99 0.99 rg 352.00 397.11 205.00 28.38 re f
+0.77 0.82 0.84 RG 0.45 w 352.00 397.11 205.00 28.38 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 357.00 413.14 Tm (One poll loop; presence failures are swallowed.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 378.91 Tm (Source references: Android Library/android/zoanalytics/.../ZoAnalytics.kt:28,182; iOS) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 365.85 Tm (Library/ios/Sources/ZoAnalytics/ZoAnalytics.swift:243; TV Library/tv/src/runtime.ts:34; Mac) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 352.79 Tm (mac/Sources/ZoStream/MacAnalytics.swift:93; Windows windows/Sources/WindowsAnalytics.cs:58.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 334.72 Tm (The generic Android/iOS/TV SDK configuration-fetch methods exist, but I found no caller for those methods in) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 321.66 Tm (inspected client code. Mac and Windows do call analytic/config in their 15-second loops. That makes the 64,457) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 308.59 Tm (config requests in the supplied window consistent with desktop polling, though the logs do not identify) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 295.53 Tm (platform.) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 265.17 Tm (Why the 401s can repeat) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 251.60 Tm (The route is inside auth.token middleware. For a bearer token, AuthTokenMiddleware looks up the token and) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 238.53 Tm (returns 401 when it is missing, invalid, revoked, or expired. It returns before the presence controller runs.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 225.47 Tm (The lookup uses a digest lookup with a legacy raw-token compatibility branch:) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 212.40 Tm (app/Http/Middleware/AuthTokenMiddleware.php:12; app/Models/SessionTokenModel.php:39.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 194.34 Tm (For accepted requests, the controller separately requires a Device-Token, then checks it against the) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 181.28 Tm (authenticated device. Missing device identity returns 422; mismatch returns 403, not 401. It validates presence) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 168.21 Tm (state/context and writes to Redis. The presence controller does not call Firebase or MySQL itself:) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 155.15 Tm (app/Http/Controllers/Api/V4/AnalyticsIngestionController.php:70.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 137.08 Tm (Android and iOS analytics clients send bearer credentials directly. Their presence error handling does not) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 124.02 Tm (refresh the token or stop the heartbeat after a 401; a failed request is followed by another scheduled) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 110.96 Tm (heartbeat. Thus an expired token can produce repeated 401s while the app remains foregrounded, unless another) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 97.89 Tm (app request refreshes the token and the analytics runtime receives updated credentials. References:) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 84.83 Tm (Library/android/zoanalytics/.../ZoAnalyticsClient.kt:315;) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 71.76 Tm (Library/ios/Sources/ZoAnalytics/AnalyticsClient.swift:114.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 3 of 7) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 11809 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 774.80 Tm (Mac\222s analytics transport retries once after a 401 by refreshing through the signed-in API client. Windows\222 API) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 761.74 Tm (client also attempts one refresh and retries an authenticated request. That reduces repeated 401s when refresh) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 748.67 Tm (succeeds, but it does not establish what the observed production 401s came from. References:) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 735.61 Tm (mac/Sources/ZoStream/MacAnalytics.swift:15; windows/Sources/Client.cs:120.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 717.54 Tm (From the supplied count, 401s are about 26% of presence traffic. Missing/revoked/expired tokens are confirmed) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 704.48 Tm (server-side causes; which one dominates this sample is unverified.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 666.62 Tm (Request flow and work by endpoint) Tj ET
+0.90 0.95 0.95 rg 42.00 641.73 126.00 19.19 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 641.73 126.00 19.19 re S
+BT /F2 7.35 Tf 0.08 0.24 0.26 rg 1 0 0 1 47.00 648.57 Tm (Endpoint) Tj ET
+0.90 0.95 0.95 rg 168.00 641.73 238.00 19.19 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 641.73 238.00 19.19 re S
+BT /F2 7.35 Tf 0.08 0.24 0.26 rg 1 0 0 1 173.00 648.57 Tm (Current flow and work) Tj ET
+0.90 0.95 0.95 rg 406.00 641.73 151.00 19.19 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 641.73 151.00 19.19 re S
+BT /F2 7.35 Tf 0.08 0.24 0.26 rg 1 0 0 1 411.00 648.57 Tm (Finding) Tj ET
+0.98 0.99 0.99 rg 42.00 594.98 126.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 594.98 126.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 629.38 Tm (GET /api/v4/chat/unread) Tj ET
+1 1 1 rg 168.00 594.98 238.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 594.98 238.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 629.38 Tm (Current Laravel route absent. Recorded Nginx exact-match block) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 620.19 Tm (returns 404 directly.) Tj ET
+0.98 0.99 0.99 rg 406.00 594.98 151.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 594.98 151.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 629.38 Tm (648,652 requests over five hours about) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 620.19 Tm (36.0/s, all 404. If the recorded block) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 611.00 Tm (remains active, these do not consume) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 601.82 Tm (Laravel/PHP-FPM controller work.) Tj ET
+0.98 0.99 0.99 rg 42.00 557.42 126.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 557.42 126.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 582.63 Tm (POST /api/v4/chat/rooms/join) Tj ET
+1 1 1 rg 168.00 557.42 238.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 557.42 238.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 582.63 Tm (Same: route absent; recorded Nginx exact-match 404.) Tj ET
+0.98 0.99 0.99 rg 406.00 557.42 151.00 37.56 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 557.42 151.00 37.56 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 582.63 Tm (69,273 about 3.85/s, all 404. Same) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 573.44 Tm (caveat about current live Nginx) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 564.25 Tm (config.) Tj ET
+0.98 0.99 0.99 rg 42.00 483.10 126.00 74.31 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 483.10 126.00 74.31 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 545.07 Tm (POST /api/v4/analytic/presence) Tj ET
+1 1 1 rg 168.00 483.10 238.00 74.31 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 483.10 238.00 74.31 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 545.07 Tm (Global API client and v4 wrapper; authenticated-token) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 535.88 Tm (middleware; per-device rate limiter; token lookup; device) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 526.69 Tm (identity and payload validation; Redis presence pipeline for) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 517.50 Tm (valid foreground requests.) Tj ET
+0.98 0.99 0.99 rg 406.00 483.10 151.00 74.31 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 483.10 151.00 74.31 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 545.07 Tm (671,665 about 37.3/s. Of these,) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 535.88 Tm (174,700 are 401 \(~26%\), 40,758 are 502) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 526.69 Tm (\(~6.1%\), and 18,752 are 499 \(~2.8%\). A) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 517.50 Tm (401 does not reach Redis presence) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 508.32 Tm (writes, but still incurs request) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 499.13 Tm (handling, limiter work, and a token DB) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 489.94 Tm (lookup when a bearer token is present.) Tj ET
+0.98 0.99 0.99 rg 42.00 436.35 126.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 436.35 126.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 470.75 Tm (POST) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 461.57 Tm (/api/v4/analytic/events/batch) Tj ET
+1 1 1 rg 168.00 436.35 238.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 436.35 238.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 470.75 Tm (Auth and rate limit; collection-enabled check;) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 461.57 Tm (validation/sanitization; one analytics DB transaction with an) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 452.38 Tm (insertOrIgnore per event; then engagement side effects for) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 443.19 Tm (newly accepted events.) Tj ET
+0.98 0.99 0.99 rg 406.00 436.35 151.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 436.35 151.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 470.75 Tm (161,245 about 9.0/s. Batches accept up) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 461.57 Tm (to 50 events. One HTTP request can) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 452.38 Tm (therefore cause multiple SQL insert) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 443.19 Tm (attempts plus engagement work.) Tj ET
+0.98 0.99 0.99 rg 42.00 389.60 126.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 389.60 126.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 424.00 Tm (GET /api/v4/analytic/config) Tj ET
+1 1 1 rg 168.00 389.60 238.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 389.60 238.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 424.00 Tm (Auth and rate limit; token identity check; reads global) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 414.82 Tm (analytics enablement from Laravel cache. A cache miss obtains) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 405.63 Tm (a lock and reads Firebase RTDB; cached setting TTL is 15) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 396.44 Tm (seconds, failure TTL 3 seconds.) Tj ET
+0.98 0.99 0.99 rg 406.00 389.60 151.00 46.75 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 389.60 151.00 46.75 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 424.00 Tm (64,457 about 3.58/s. Mac/Windows call) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 414.82 Tm (this every 15 seconds.) Tj ET
+0.98 0.99 0.99 rg 42.00 315.29 126.00 74.31 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 315.29 126.00 74.31 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 377.25 Tm (POST) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 368.07 Tm (/api/v4/playback/sessions/heart) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 358.88 Tm (beat) Tj ET
+1 1 1 rg 168.00 315.29 238.00 74.31 re f
+0.77 0.82 0.84 RG 0.45 w 168.00 315.29 238.00 74.31 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 377.25 Tm (Authenticated route; checks device identity; calls the stream) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 368.07 Tm (ping path, which looks up the active stream and checks its) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 358.88 Tm (device/subscription/access state. The endpoint is deliberately) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 173.00 349.69 Tm (exempt from the v4 response envelope for client compatibility.) Tj ET
+0.98 0.99 0.99 rg 406.00 315.29 151.00 74.31 re f
+0.77 0.82 0.84 RG 0.45 w 406.00 315.29 151.00 74.31 re S
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 377.25 Tm (Mac and Windows send about every 30) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 368.07 Tm (seconds per active player and cancel) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 358.88 Tm (their task on session release.) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 349.69 Tm (Successful server handling may read) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 340.50 Tm (stream/device/subscription/content) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 331.32 Tm (state; this is entitlement enforcement) Tj ET
+BT /F1 7.35 Tf 0.10 0.16 0.20 rg 1 0 0 1 411.00 322.13 Tm (and should stay authoritative.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 297.09 Tm (References: route groups and endpoint definitions in routes/api_v4.php:68,175,269; rate limits in) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 284.03 Tm (app/Providers/AppServiceProvider.php:90; presence store in app/Support/Analytics/AnalyticsPresenceStore.php:19;) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 270.96 Tm (event batch in app/Http/Controllers/Api/V4/AnalyticsIngestionController.php:253.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 252.90 Tm (The analytics-presence limiter is 8 requests per minute per playback device, while healthy clients are intended) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 239.84 Tm (to send about one per minute. That is ample protection against a single duplicate timer, but does not prevent) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 226.77 Tm (many devices or invalid-token traffic. The supplied log does not include limiter keys or app version, so it) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 213.71 Tm (cannot prove or disprove per-device duplicate timers.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 195.64 Tm (One contract mismatch is visible: /analytic/config advertises max_batch_size: 20, while the event endpoint) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 182.58 Tm (accepts up to 50 and the Android SDK selects up to 50 due events. This is not a cause of repeated presence or) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 169.52 Tm (chat calls, but config and client behavior should be reconciled before relying on the advertised maximum.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 131.65 Tm (Confirmed issues and likely contributors) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 104.45 Tm (Confirmed) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 91.28 Tm (1. Retired chat traffic remains high. Current checked-in clients have no matching call, while production logs show) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 78.98 Tm (about 40 requests/second to those retired paths.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 61.68 Tm (2. Desktop config polling is frequent. Mac and Windows poll the authenticated config endpoint every 15 seconds.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 4 of 7) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 14366 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 775.20 Tm (3. Mobile analytics presence keeps retrying on the next heartbeat after a failure. A 401 from an expired bearer) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 762.90 Tm (can therefore recur while the app remains foregrounded.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 745.60 Tm (4. Analytics requests pay shared middleware costs. Even simple config/presence calls use API client context, v4) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 733.30 Tm (wrapper, per-device limiter, and token lookup on authenticated requests.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 716.00 Tm (5. Events are written synchronously. Accepted event batches perform SQL insert attempts inside the request and) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 703.70 Tm (then run engagement side effects.) Tj ET
+BT /F2 11.5 Tf 0.08 0.39 0.42 rg 1 0 0 1 42.00 673.70 Tm (Suspected, not established by the supplied data) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 660.53 Tm (- Older binaries are probably responsible for retired chat paths, but version/platform-tagged access logs are) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 648.23 Tm (needed to identify them.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 630.93 Tm (- A large share of presence 401s may be expired/revoked bearer tokens; the status count alone cannot distinguish) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 618.63 Tm (causes.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 601.33 Tm (- Desktop polling may explain much of config volume. Platform/version counts are needed to confirm.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 584.03 Tm (- The 502/499 presence responses may reflect upstream saturation, timeouts, or client cancellation. Nginx and) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 571.73 Tm (PHP-FPM error/request timing data are needed to separate them.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 554.43 Tm (- The supplied PHP-FPM and MySQL CPU shares indicate broad app/database demand, but the five endpoint counts do) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 542.13 Tm (not allocate those CPU percentages to individual routes.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 504.63 Tm (Prioritized recommendations) Tj ET
+0.90 0.95 0.95 rg 42.00 479.99 28.00 18.94 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 479.99 28.00 18.94 re S
+BT /F2 7.15 Tf 0.08 0.24 0.26 rg 1 0 0 1 47.00 486.78 Tm (Priority) Tj ET
+0.90 0.95 0.95 rg 70.00 479.99 174.00 18.94 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 479.99 174.00 18.94 re S
+BT /F2 7.15 Tf 0.08 0.24 0.26 rg 1 0 0 1 75.00 486.78 Tm (Recommendation) Tj ET
+0.90 0.95 0.95 rg 244.00 479.99 150.00 18.94 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 479.99 150.00 18.94 re S
+BT /F2 7.15 Tf 0.08 0.24 0.26 rg 1 0 0 1 249.00 486.78 Tm (Expected impact) Tj ET
+0.90 0.95 0.95 rg 394.00 479.99 163.00 18.94 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 479.99 163.00 18.94 re S
+BT /F2 7.15 Tf 0.08 0.24 0.26 rg 1 0 0 1 399.00 486.78 Tm (Risk / compatibility) Tj ET
+0.98 0.99 0.99 rg 42.00 425.30 28.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 425.30 28.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 467.84 Tm (1) Tj ET
+1 1 1 rg 70.00 425.30 174.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 425.30 174.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 467.84 Tm (Confirm the active Nginx vhost still contains) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 458.90 Tm (exact direct 404 locations for retired chat) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 449.97 Tm (paths. Keep 404 status and compare a new FPM) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 441.03 Tm (sample with Nginx request counts.) Tj ET
+0.98 0.99 0.99 rg 244.00 425.30 150.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 425.30 150.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 467.84 Tm (If PHP still sees the paths, this) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 458.90 Tm (removes up to about 40 PHP) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 449.97 Tm (requests/second from Laravel. If) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 441.03 Tm (already handled in Nginx, it is not a) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 432.09 Tm (PHP CPU fix.) Tj ET
+1 1 1 rg 394.00 425.30 163.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 425.30 163.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 467.84 Tm (Older clients keep attempting calls and) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 458.90 Tm (lose the already-retired chat feature.) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 449.97 Tm (Preserve unrelated API paths.) Tj ET
+0.98 0.99 0.99 rg 42.00 361.68 28.00 63.62 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 361.68 28.00 63.62 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 413.15 Tm (2) Tj ET
+1 1 1 rg 70.00 361.68 174.00 63.62 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 361.68 174.00 63.62 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 413.15 Tm (Attribute presence 401s by platform, version,) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 404.22 Tm (and safe token state. Update Android/iOS) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 395.28 Tm (analytics behavior to make one normal token) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 386.34 Tm (refresh attempt, then stop or suppress) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 377.40 Tm (presence until credentials change after) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 368.47 Tm (persistent 401.) Tj ET
+0.98 0.99 0.99 rg 244.00 361.68 150.00 63.62 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 361.68 150.00 63.62 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 413.15 Tm (Stops repeated failed requests for) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 404.22 Tm (stale sessions without lowering auth) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 395.28 Tm (checks.) Tj ET
+1 1 1 rg 394.00 361.68 163.00 63.62 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 361.68 163.00 63.62 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 413.15 Tm (Must not accept expired tokens or use a) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 404.22 Tm (stale token indefinitely. Keep current app) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 395.28 Tm (auth authoritative.) Tj ET
+0.98 0.99 0.99 rg 42.00 306.99 28.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 306.99 28.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 349.53 Tm (3) Tj ET
+1 1 1 rg 70.00 306.99 174.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 306.99 174.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 349.53 Tm (Increase Mac/Windows config polling interval) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 340.59 Tm (substantially or use a push/long-lived config) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 331.65 Tm (signal with a bounded fallback poll. A) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 322.72 Tm (five-minute poll instead of 15 seconds) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 313.78 Tm (reduces steady config polls by about 95%.) Tj ET
+0.98 0.99 0.99 rg 244.00 306.99 150.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 306.99 150.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 349.53 Tm (Reduces authenticated config requests) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 340.59 Tm (and may also reduce empty/event flush) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 331.65 Tm (attempts tied to the poll loop.) Tj ET
+1 1 1 rg 394.00 306.99 163.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 306.99 163.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 349.53 Tm (Analytics kill-switch propagation becomes) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 340.59 Tm (slower unless a push/listener path is) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 331.65 Tm (added.) Tj ET
+0.98 0.99 0.99 rg 42.00 261.24 28.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 261.24 28.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 294.84 Tm (4) Tj ET
+1 1 1 rg 70.00 261.24 174.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 261.24 174.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 294.84 Tm (Keep presence around the 60-second contract) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 285.90 Tm (for now; do not add another timer. Add) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 276.97 Tm (client/version fields to route metrics and) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 268.03 Tm (inspect counts by platform.) Tj ET
+0.98 0.99 0.99 rg 244.00 261.24 150.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 261.24 150.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 294.84 Tm (Confirms whether traffic matches) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 285.90 Tm (expected active-client volume and) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 276.97 Tm (surfaces old or misconfigured clients.) Tj ET
+1 1 1 rg 394.00 261.24 163.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 261.24 163.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 294.84 Tm (Increasing cadence risks stale online) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 285.90 Tm (status because Redis presence TTL is 150) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 276.97 Tm (seconds.) Tj ET
+0.98 0.99 0.99 rg 42.00 206.55 28.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 206.55 28.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 249.09 Tm (5) Tj ET
+1 1 1 rg 70.00 206.55 174.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 206.55 174.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 249.09 Tm (Keep event batching and idempotency, but) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 240.15 Tm (verify batch size and client flush cadence by) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 231.22 Tm (platform. Reconcile advertised max batch 20) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 222.28 Tm (with server acceptance 50 and Android) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 213.34 Tm (selection 50.) Tj ET
+0.98 0.99 0.99 rg 244.00 206.55 150.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 206.55 150.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 249.09 Tm (Larger valid batches can reduce) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 240.15 Tm (HTTP/auth overhead; correctly placed) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 231.22 Tm (flushes can avoid tiny batches.) Tj ET
+1 1 1 rg 394.00 206.55 163.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 206.55 163.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 249.09 Tm (Oversized batches increase request) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 240.15 Tm (CPU/memory and retries. Keep event IDs and) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 231.22 Tm (engagement side effects.) Tj ET
+0.98 0.99 0.99 rg 42.00 151.87 28.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 151.87 28.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 194.40 Tm (6) Tj ET
+1 1 1 rg 70.00 151.87 174.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 151.87 174.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 194.40 Tm (Profile successful playback heartbeats) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 185.47 Tm (separately from analytics presence. Retain) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 176.53 Tm (Laravel authorization checks; consider write) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 167.59 Tm (coalescing only after measuring read/write) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 158.65 Tm (cost.) Tj ET
+0.98 0.99 0.99 rg 244.00 151.87 150.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 151.87 150.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 194.40 Tm (Can reduce unnecessary SQL writes if a) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 185.47 Tm (measured write path is hot.) Tj ET
+1 1 1 rg 394.00 151.87 163.00 54.69 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 151.87 163.00 54.69 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 194.40 Tm (Heartbeats protect playback access and) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 185.47 Tm (subscription changes. Weakening them or) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 176.53 Tm (moving decisions to cache/edge could) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 167.59 Tm (extend revoked sessions.) Tj ET
+0.98 0.99 0.99 rg 42.00 106.12 28.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 42.00 106.12 28.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 47.00 139.72 Tm (7) Tj ET
+1 1 1 rg 70.00 106.12 174.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 70.00 106.12 174.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 139.72 Tm (Compare MySQL digests/plans and FPM route) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 130.78 Tm (timing for session-token lookups, event) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 121.84 Tm (inserts, engagement side effects, and stream) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 75.00 112.90 Tm (heartbeat checks.) Tj ET
+0.98 0.99 0.99 rg 244.00 106.12 150.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 244.00 106.12 150.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 139.72 Tm (Identifies whether SQL or PHP) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 249.00 130.78 Tm (validation dominates load.) Tj ET
+1 1 1 rg 394.00 106.12 163.00 45.75 re f
+0.77 0.82 0.84 RG 0.45 w 394.00 106.12 163.00 45.75 re S
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 139.72 Tm (Use production-safe aggregate traces; do) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 130.78 Tm (not log bearer tokens or personal) Tj ET
+BT /F1 7.15 Tf 0.10 0.16 0.20 rg 1 0 0 1 399.00 121.84 Tm (identifiers.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 5 of 7) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 7084 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 755.00 Tm (Cloudflare offload boundaries) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 740.10 Tm (Potentially suitable, with design work:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 722.44 Tm (- **Cloudflare cache/KV:** public, non-user-specific configuration or catalog responses after separating them from) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 710.14 Tm (authenticated identity data. Do not cache subscription/payment decisions by URL alone.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 692.84 Tm (- **Workers:** simple public edge responses and rate limiting. A Worker could return the retired chat 404 at the) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 680.54 Tm (edge, but it reduces origin/Nginx work only if traffic currently reaches them; it will not stop old clients from) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 668.24 Tm (calling.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 650.94 Tm (- **Durable Objects:** ephemeral presence aggregation is a possible fit if the Worker can validate the same) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 638.64 Tm (user/device/session authorization and honor token expiry/revocation. Current bearer tokens are opaque and stored) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 626.34 Tm (in MySQL, so moving presence requires a secure validation design.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 609.04 Tm (- **Queues:** analytics event ingestion can potentially be accepted durably at the edge and processed) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 596.74 Tm (asynchronously. Preserve event-ID idempotency, retries, ordering expectations, privacy handling, and engagement) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 584.44 Tm (side effects. Do not acknowledge an event before durable enqueue.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 566.74 Tm (Keep payment, subscription changes, playback session authorization, token refresh/revocation, and purchase) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 553.67 Tm (verification on the authoritative backend unless a separately reviewed architecture proves equivalent security.) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 540.61 Tm (Cloudflare should not become a second authority for those decisions. Firebase RTDB config listeners are already) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 527.54 Tm (used by mobile clients for the analytics collection flag; Cloudflare is not a replacement for that listener.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 489.68 Tm (Missing evidence / verification limits) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 475.18 Tm (- The active production Nginx vhost and current Cloudflare rules were not read during this investigation. The) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 462.88 Tm (workspace has a deployment note recording the Nginx 404 rule and an earlier FPM sample, but that does not prove) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 450.58 Tm (current live config is unchanged.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 433.28 Tm (- The supplied five-hour logs do not include client platform/version/user-agent or anonymized session grouping, so) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 420.98 Tm (they cannot identify the binary sending chat calls or distinguish a timer from another trigger.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 403.68 Tm (- Old deployed Android/iOS binaries responsible for `/chat/unread` and `/chat/rooms/join` are not present in the) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 391.38 Tm (inspected workspace.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 374.08 Tm (- Android TV and web source checked in here contains no analytics endpoint wiring. A generic TV analytics SDK) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 361.78 Tm (exists, but its production app integration was not found.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 344.48 Tm (- Desktop chat documentation references source files and backend chat services absent from the inspected) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 332.18 Tm (workspace, so I did not treat those notes as executable proof of current chat behavior.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 314.88 Tm (- Production PHP-FPM route profiles, MySQL slow-query/digest data, current Firebase rules, and request-level 401) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 302.58 Tm (causes were not supplied or read. No credentials or tokens were inspected or included.) Tj ET
+BT /F2 15 Tf 0.06 0.25 0.28 rg 1 0 0 1 42.00 265.08 Tm (Source index) Tj ET
+BT /F1 9.2 Tf 0.10 0.16 0.20 rg 1 0 0 1 42.00 250.18 Tm (Key locations checked for the findings above:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 232.52 Tm (- Laravel API route groups, middleware, playback and analytics routes: `routes/api_v4.php` lines 68-70, 175,) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 220.22 Tm (269-292.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 202.92 Tm (- API context middleware: `app/Http/Middleware/ApiClientContext.php` lines 25-48. Bearer token checks and 401) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 190.62 Tm (cases: `app/Http/Middleware/AuthTokenMiddleware.php` lines 12-43. Token digest and legacy lookup:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 178.32 Tm (`app/Models/SessionTokenModel.php` lines 39-54.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 161.02 Tm (- API rate limits: `app/Providers/AppServiceProvider.php` lines 90-101. Presence controller:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 148.72 Tm (`app/Http/Controllers/Api/V4/AnalyticsIngestionController.php` lines 47-123. Event batch and database writes: the) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 136.42 Tm (same file, lines 253-348. Device identity errors and Firebase setting accessor: lines 493-518.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 119.12 Tm (- Redis presence pipeline: `app/Support/Analytics/AnalyticsPresenceStore.php` lines 19-66. Cached Firebase) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 106.82 Tm (setting, lock, timeouts, and fallback: `app/Support/Analytics/AnalyticsCollectionSetting.php` lines 21-97.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 89.52 Tm (- Stream heartbeat adapter: `app/Http/Controllers/Api/V4/PlaybackController.php` lines 14-74. Server stream checks) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 77.22 Tm (and coalesced writes: `app/Http/Controllers/NewStreamController.php` lines 744-789 and 962-995.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 6 of 7) Tj ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Length 3745 >>
+stream
+0.08 0.27 0.30 rg 1 1 1 rg
+BT /F2 8 Tf 0.28 0.38 0.40 rg 1 0 0 1 42.00 810.00 Tm (Zo Stream  |  CPU and API Architecture Investigation) Tj ET
+BT /F1 8 Tf 0.35 0.42 0.45 rg 1 0 0 1 464.00 810.00 Tm (30 December 2026) Tj ET
+0.20 0.62 0.59 RG 0.7 w 42 805 m 553 805 l S
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 775.20 Tm (- Retired Nginx paths: `deploy/nginx/retired-room-chat.locations.conf` lines 1-14. Retirement evidence and) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 762.90 Tm (historical FPM capture: `docs/performance/retired-chat-cpu-finding.md` lines 26-65. Room chat retirement) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 750.60 Tm (statement: `docs/room-chat-removal.txt` lines 1-20. Firebase rule absence test:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 738.30 Tm (`tests/Feature/RoomChatRemovalTest.php` lines 71-80.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 721.00 Tm (- Android app integration:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 708.70 Tm (`/Volumes/buannel/ZoStreamNew/app/src/main/java/com/buannel/studio/pvt/ltd/zostream/analytics/AnalyticsRuntime.kt`) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 696.40 Tm (lines 28-68; initialization from `MyApp.java` lines 15-26. Shared Android presence timer:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 684.10 Tm (`Library/android/zoanalytics/src/main/java/in/zostream/analytics/ZoAnalytics.kt` lines 28-40, 118-159, 182-193.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 671.80 Tm (SDK HTTP send and config method: `ZoAnalyticsClient.kt` lines 72-88, 150-166, 315-382.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 654.50 Tm (- iOS app integration and RTDB flag listener: `/Volumes/buannel/Zo Stream apple thar/Zo Stream/Zo) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 642.20 Tm (Stream/Analytics/ZoAnalyticsRuntime.swift` lines 22-65 and 189-199. Shared iOS lifecycle and presence timer:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 629.90 Tm (`Library/ios/Sources/ZoAnalytics/ZoAnalytics.swift` lines 77-129 and 190-279. Presence/config HTTP methods:) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 617.60 Tm (`Library/ios/Sources/ZoAnalytics/AnalyticsClient.swift` lines 114-129 and 221-245.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 600.30 Tm (- Generic TV SDK timer and lifecycle: `Library/tv/src/runtime.ts` lines 17-119. Client presence/config/event) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 588.00 Tm (paths: `Library/tv/src/client.ts` lines 63-80 and 140-155.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 570.70 Tm (- Mac config loop and presence: `/Volumes/buannel/Zo Stream Desktop/mac/Sources/ZoStream/MacAnalytics.swift` lines) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 558.40 Tm (93-149 and its presence sender later in that file. Mac auth refresh wrapper: the same file, lines 15-46. Windows) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 546.10 Tm (config and presence loop: `/Volumes/buannel/Zo Stream Desktop/windows/Sources/WindowsAnalytics.cs` lines 58-87 and) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 533.80 Tm (255-268. Windows bearer refresh retry: `/Volumes/buannel/Zo Stream Desktop/windows/Sources/Client.cs` lines) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 521.50 Tm (120-143.) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 504.20 Tm (- Desktop playback heartbeat: `/Volumes/buannel/Zo Stream Desktop/mac/Sources/ZoStream/Playback.swift` lines) Tj ET
+BT /F1 8.8 Tf 0.10 0.16 0.20 rg 1 0 0 1 50.00 491.90 Tm (157-164 and `/Volumes/buannel/Zo Stream Desktop/windows/Sources/Playback.cs` lines 446-464.) Tj ET
+0.42 0.48 0.50 rg BT /F1 8 Tf 1 0 0 1 503 25 Tm (Page 7 of 7) Tj ET
+endstream
+endobj
+17 0 obj
+<< /Type /Page /Parent 18 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 16 0 R >>
+endobj
+18 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R] /Count 7 >>
+endobj
+19 0 obj
+<< /Type /Catalog /Pages 18 0 R >>
+endobj
+xref
+0 20
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000214 00000 n 
+0000000309 00000 n 
+0000006701 00000 n 
+0000006848 00000 n 
+0000014169 00000 n 
+0000014316 00000 n 
+0000026172 00000 n 
+0000026319 00000 n 
+0000038182 00000 n 
+0000038331 00000 n 
+0000052751 00000 n 
+0000052900 00000 n 
+0000060037 00000 n 
+0000060186 00000 n 
+0000063984 00000 n 
+0000064133 00000 n 
+0000064231 00000 n 
+trailer
+<< /Size 20 /Root 19 0 R >>
+startxref
+64282
+%%EOF

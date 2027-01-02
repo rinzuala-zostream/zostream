@@ -205,7 +205,11 @@
                                     <form method="POST" action="{{ route('isp.customers.toggle', $customer) }}">@csrf<button class="customer-menu-item" role="menuitem" type="submit"><span><strong>{{ $customer->status === 'active' ? 'Suspend access' : 'Restore access' }}</strong><small>Parent invoice and branch blocks still apply</small></span></button></form>
                                 @endunless
                             @elseif($customer->branch?->isBandwidthOnly())
-                                <a class="customer-menu-item is-primary" role="menuitem" href="{{ route('isp.customers.edit', ['customer' => $customer, 'return_to' => request()->fullUrl()]) }}"><i aria-hidden="true">✎</i><span><strong>Activate / Set expiry</strong><small>Manage access without a customer payment</small></span></a>
+                                <form method="POST" action="{{ route('isp.customers.renew', $customer) }}">@csrf
+                                    <label class="customer-menu-item"><span>Expiry date (optional)<input type="date" name="expires_at" min="{{ today()->toDateString() }}"><small>Blank = 30 days from today</small></span></label>
+                                    @if(app(\App\Isp\Services\ZoStreamSubscriptionService::class)->phoneWarning($customer))<small class="alert warning">No valid customer phone. Continue with internet only; Zo Stream will not activate.</small>@endif
+                                    <button class="customer-menu-item is-primary" role="menuitem" type="submit"><span><strong>Activate / Renew</strong><small>30 days from today, or the chosen expiry</small></span></button>
+                                </form>
                                 @unless($isExpired)
                                     <form method="POST" action="{{ route('isp.customers.toggle', $customer) }}">
                                         @csrf

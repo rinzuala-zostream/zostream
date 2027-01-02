@@ -15,7 +15,7 @@
         <div class="customer-form-section-head"><span>01</span><div><strong>Customer details</strong><small>Basic identity and service area information.</small></div></div>
         <div class="customer-form-section-grid">
             <label>Full name<input name="name" value="{{ old('name', $customer->name) }}" required placeholder="Customer name"></label>
-            <label>Phone<input name="phone" value="{{ old('phone', $customer->phone) }}" placeholder="+91..." @required(! $customer->exists)></label>
+            <label>Phone<input name="phone" value="{{ old('phone', $customer->phone) }}" placeholder="+91..."><small class="form-help">Optional. Without a valid phone, internet can continue but Zo Stream Mobile/TV will not activate.</small></label>
             <label class="full">Branch<select id="customerBranch" name="branch_id" @disabled(auth()->user()->isBranchOperator() || ($customer->exists && $isSubBranch))><option value="" data-package-ids="[]">No branch</option>@foreach($branches as $branch)<option value="{{ $branch->id }}" data-billing-type="{{ $branch->billing_type }}" data-package-ids='@json($branch->packages->pluck("id")->values())' @selected((string) old('branch_id', $customer->branch_id ?: auth()->user()->branch_id) === (string) $branch->id)>{{ $branch->name }}</option>@endforeach</select>@if(auth()->user()->isBranchOperator() || ($customer->exists && $isSubBranch))<input type="hidden" name="branch_id" value="{{ $customer->branch_id ?: auth()->user()->branch_id }}"><small class="form-help">Your account is restricted to this branch.</small>@else<small class="form-help">Package choices change according to the selected branch.</small>@endif</label>
         </div>
     </section>
@@ -32,8 +32,8 @@
             <label>PPPoE username<input name="username" value="{{ old('username', $customer->username) }}" required autocomplete="off" placeholder="customer001">@if($customer->exists)<small class="form-help">Changing this updates the customer's RADIUS login when you save.</small>@endif</label>
             <label>PPPoE password<input type="password" name="password" {{ $customer->exists ? '' : 'required' }} autocomplete="new-password" placeholder="{{ $customer->exists ? 'Leave blank to keep current password' : 'PPPoE password' }}"></label>
             <label>Administrative status<select name="status"><option value="active" @selected($formStatus === 'active')>Active</option><option value="suspended" @selected($formStatus === 'suspended')>Suspended</option><option value="expired" @selected($formStatus === 'expired') @disabled($isSubBranch)>Expired</option></select><small class="form-help">Expired immediately ends access by setting the plan expiry date.</small></label>
-            @if((auth()->user()->isAdmin() || auth()->user()->branch?->isBandwidthOnly()) && !$customer->branch?->isSubBranch())
-                <label id="customerExpiryField">Expiry date<input type="date" name="expires_at" value="{{ old('expires_at', $customer->expires_at?->toDateString()) }}"><small class="form-help">The selected date remains active through the end of that day.</small></label>
+            @if((auth()->user()->isAdmin() || auth()->user()->branch?->isBandwidthOnly() || auth()->user()->branch?->isSubBranch()) && !$customer->branch?->isSubBranch())
+                <label id="customerExpiryField">Expiry date<input type="date" name="expires_at" value="{{ old('expires_at', $customer->expires_at?->toDateString()) }}"><small class="form-help">Optional. Leave blank for 30 days from activation. A selected date remains active through the end of that day.</small></label>
             @endif
             @if($customer->branch?->isSubBranch() || auth()->user()->branch?->isSubBranch())
                 <div class="form-help full">Sub-branch: each activation/renewal records partner sharing. Use Partner sharing to renew service or change its package. Current expiry: {{ $customer->expires_at?->format('d M Y') ?? '30 days from activation' }}. Parent invoice and branch suspension blocks still apply.</div>
@@ -41,7 +41,7 @@
             @if($customer->branch?->isBandwidthOnly() || auth()->user()->branch?->isBandwidthOnly())
                 <div class="form-help full">Bandwidth Only: activate and set expiry without recording a payment. Overdue branch invoices still block internet access.</div>
             @endif
-            <div class="form-help full">New customers receive 30 days automatically unless an administrator selects an expiry date. @if($isSubBranch)Use Partner sharing for future service renewals.@elseif(!($customer->branch?->isBandwidthOnly() || auth()->user()->branch?->isBandwidthOnly()))Future payments extend an active plan from its current expiry date.@endif</div>
+            <div class="form-help full">New customers receive 30 days automatically unless an administrator selects an expiry date. @if($isSubBranch)Use Partner sharing for future service renewals.@elseif(!($customer->branch?->isBandwidthOnly() || auth()->user()->branch?->isBandwidthOnly()))Every activation/renewal starts a new 30-day period from today.@endif</div>
         </div>
     </section>
 
@@ -126,8 +126,8 @@
         const subBranch = option?.dataset.billingType === 'sub_branch';
         const expiryField = document.getElementById('customerExpiryField');
         if (expiryField) {
-            expiryField.hidden = subBranch;
-            expiryField.querySelector('input').disabled = subBranch;
+            expiryField.hidden = subBranch && @json($customer->exists);
+            expiryField.querySelector('input').disabled = subBranch && @json($customer->exists);
         }
         const expiredOption = document.querySelector('[name="status"] option[value="expired"]');
         if (expiredOption) {

@@ -18,6 +18,15 @@ class RadiusService
     public function syncCustomer(Customer $customer, bool $disconnectSuspended = true): array
     {
         $customer->loadMissing(['router', 'package']);
+        $customer->zoStreamError = null;
+        try {
+            $access = app(ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+            $customer->zoStreamWarning = $access['warning'] ?? null;
+        } catch (\Throwable $e) {
+            report($e);
+            $customer->zoStreamError = $e->getMessage();
+            $customer->zoStreamWarning = 'Zo Stream access sync needs a retry: '.$e->getMessage();
+        }
 
         if (Customer::where('username', $customer->username)->where('id', '!=', $customer->id)->exists()) {
             throw new RuntimeException("RADIUS username {$customer->username} is already used by another router. RADIUS usernames must be globally unique.");
@@ -75,7 +84,7 @@ class RadiusService
             $disconnected = $this->mikrotik->disconnectPppUser($customer->router, $customer->username);
         }
 
-        return ['active' => $active, 'disconnected' => $disconnected];
+        return ['active' => $active, 'disconnected' => $disconnected, 'activation_error' => $customer->zoStreamError];
     }
 
     public function deleteCustomer(Customer $customer): int

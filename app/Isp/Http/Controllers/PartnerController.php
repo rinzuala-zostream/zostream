@@ -92,8 +92,8 @@ class PartnerController extends Controller
         $this->authorizeBranch($request, $customer->branch);
         // A can inspect/suspend downstream customers; B or admin issues service periods.
         abort_unless($request->user()->isAdmin() || (int) $request->user()->branch_id === (int) $customer->branch_id, 403);
-        $data = $request->validate(['package_id' => ['required', 'integer', 'exists:packages,id'], 'request_key' => ['required', 'uuid']]);
-        $customer = $sharing->renew($customer, Package::findOrFail($data['package_id']), $data['request_key'], $request->user()->id);
+        $data = $request->validate(['package_id' => ['required', 'integer', 'exists:packages,id'], 'request_key' => ['required', 'uuid'], 'expires_at' => ['nullable', 'date', 'after_or_equal:today']]);
+        $customer = $sharing->renew($customer, Package::findOrFail($data['package_id']), $data['request_key'], $request->user()->id, $data['expires_at'] ?? null);
 
         return $this->syncCustomer($customer, $radius, 'Service renewed; partner sharing recorded.');
     }
@@ -105,7 +105,11 @@ class PartnerController extends Controller
         DB::transaction(function () use ($request, $customer, $data): void {
             $locked = Customer::lockForUpdate()->findOrFail($customer->id);
             $this->authorizeBranch($request, $locked->branch, manage: true);
-            $locked->update(['status' => $data['status']]);
+            if ($data['status'] === 'active' && ($locked->status !== 'active' || $locked->expires_at?->lt(today()))) {
+                $locked = app(PartnerSharingService::class)->renew($locked, $locked->package, (string) \Illuminate\Support\Str::uuid(), $request->user()->id);
+            } elseif ($data['status'] === 'suspended') {
+                $locked->update(['status' => 'suspended']);
+            }
             $this->audit($request, $locked->branch, 'parent_customer_access', ['customer_id' => $locked->id] + $data);
         });
 
@@ -223,6 +227,7 @@ class PartnerController extends Controller
             return back()->with('warning', $message.' RADIUS sync failed; scheduled bandwidth billing will retry.');
         }
 
-        return back()->with('success', $message);
+        return back()->with($customer->zoStreamWarning ? 'warning' : 'success',
+            $message.($customer->zoStreamWarning ? ' '.$customer->zoStreamWarning : ''));
     }
 }

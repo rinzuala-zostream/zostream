@@ -527,7 +527,7 @@ class PaymentController extends Controller
             ->orderByDesc('end_at')
             ->first();
         $expiryDate = Subscription::renewEndAt(
-            $currentSubscription?->effectiveEndAt(),
+            $currentSubscription?->independentEndAt(),
             $startAt,
             $plan->duration_days
         );

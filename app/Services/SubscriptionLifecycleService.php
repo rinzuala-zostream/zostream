@@ -47,7 +47,7 @@ class SubscriptionLifecycleService
                     'payment_id' => $payment->id,
                 ]);
             $payment->update(['subscription_id' => $subscription->id, 'status' => 'success',
-                'payment_date' => now(), 'expiry_date' => $subscription->end_at]);
+                'payment_date' => now(), 'expiry_date' => $subscription->independentView()->end_at]);
             return $subscription;
         }, 3);
     }
@@ -71,9 +71,11 @@ class SubscriptionLifecycleService
                 ->whereHas('plan', fn ($q) => $q->where('device_type', $plan->device_type))
                 ->where('end_at', '>=', $at->copy()->startOfDay())
                 ->orderByDesc('end_at')->lockForUpdate()->first();
-            $previous = $subscription?->effectiveEndAt();
+            $managed = $subscription?->isp_access !== null;
+            $independent = $subscription?->independentView();
+            $previous = $independent?->is_active ? $independent->effectiveEndAt() : null;
             $valid = $previous && $previous->gt($at);
-            if (! $valid) $subscription = null; // Keep expired history rather than rewriting its period.
+            if (! $valid && ! $managed) $subscription = null; // Keep expired history rather than rewriting its period.
             $start = isset($options['start']) ? $options['start']->copy() : $at->copy();
             $base = $valid ? $previous->copy() : $start->copy();
             $days = $kind === 'standard' ? $plan->duration_days : ($options['days'] ?? $plan->duration_days);
@@ -101,8 +103,13 @@ class SubscriptionLifecycleService
             }
             $values = ['plan_id' => $plan->id, 'end_at' => $end, 'is_active' => true, 'expiry_mode' => !empty($options['inclusive_end']) ? null : 'instant'];
             if ($subscription) {
+                if ($managed) {
+                    $subscription->forceFill($independent->accessSnapshot());
+                    $subscription->unsetRelation('plan');
+                }
                 // Keep paid plan/quality when a complimentary benefit overlaps a paid entitlement.
-                if ($kind === 'complimentary') unset($values['plan_id']);
+                if ($kind === 'complimentary' && $valid) $values['plan_id'] = $independent->plan_id;
+                if ($managed && ! $valid) $values['start_at'] = $start;
                 $subscription->update($values);
             } else {
                 $subscription = Subscription::create($values + ['user_id' => $userId, 'start_at' => $start]);
@@ -126,6 +133,9 @@ class SubscriptionLifecycleService
             'previous_expiry' => $previous, 'resulting_expiry' => $subscription->end_at,
             'reason' => $reason, 'historical_provenance' => 'unknown', 'created_at' => now(),
         ]);
+        if ($kind !== 'isp' && $subscription->isp_access !== null) {
+            app(\App\Isp\Services\SharedSubscriptionAccess::class)->recordIndependentAccess($subscription);
+        }
     }
 
     /** Approved complimentary date-count policy; never use for a standard paid purchase. */

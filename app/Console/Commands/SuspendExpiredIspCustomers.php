@@ -48,6 +48,9 @@ class SuspendExpiredIspCustomers extends Command
 
                 try {
                     $result = $this->radius->syncCustomer($customer);
+                    if (! empty($result['activation_error'])) {
+                        throw new \RuntimeException($result['activation_error']);
+                    }
                     Customer::query()->whereKey($customer->id)->update([
                         'expiry_suspended_for' => $expiryDate,
                     ]);

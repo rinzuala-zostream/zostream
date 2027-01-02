@@ -2,13 +2,11 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\New\SubscriptionController;
 use App\Isp\Models\Customer;
 use App\Isp\Services\ZoStreamSubscriptionService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Mockery;
 use Tests\TestCase;
 
 class ZoStreamComplimentaryAccessTest extends TestCase
@@ -47,6 +45,7 @@ class ZoStreamComplimentaryAccessTest extends TestCase
             $table->timestamps();
         });
         (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
+        (require database_path('migrations/2027_01_02_000003_track_shared_isp_subscription_access.php'))->up();
 
         DB::table('n_plans')->insert([
             ['id' => 22, 'name' => 'Mobile', 'device_type' => 'mobile', 'duration_days' => 30, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()],
@@ -68,9 +67,12 @@ class ZoStreamComplimentaryAccessTest extends TestCase
         $customer = new Customer([
             'name' => 'ISP Customer',
             'phone' => '+91 98765 43210',
+            'status' => 'active',
             'expires_at' => today()->addDays(29),
         ]);
-        $service = new ZoStreamSubscriptionService(Mockery::mock(SubscriptionController::class));
+        $customer->id = 71;
+        $customer->setRelation('package', new \App\Isp\Models\Package(['includes_zostream' => true]));
+        $service = new ZoStreamSubscriptionService();
 
         $first = $service->activateComplimentaryAccess($customer);
         $second = $service->activateComplimentaryAccess($customer);

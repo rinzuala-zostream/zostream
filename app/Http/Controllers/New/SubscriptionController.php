@@ -378,6 +378,11 @@ class SubscriptionController extends Controller
                     $q->where('device_type', $deviceType);
                 })->first(); // 👈 important
 
+                if ($subscription?->isp_access !== null) {
+                    app(\App\Isp\Services\SharedSubscriptionAccess::class)->reconcile($subscription);
+                    $subscription->load(['plan.features' => fn ($q) => $q->where('is_active', true)->orderBy('sort_order')]);
+                    if (! $subscription->isActive()) $subscription = null;
+                }
                 if (!$subscription) {
                     return $this->respond([
                         'status' => 'error',
@@ -548,7 +553,7 @@ class SubscriptionController extends Controller
                 ->orderByDesc('end_at')
                 ->first();
             $endAt = Subscription::renewEndAt(
-                $currentSubscription?->effectiveEndAt(),
+                $currentSubscription?->independentEndAt(),
                 $startAt,
                 $plan->duration_days
             );
@@ -747,12 +752,12 @@ class SubscriptionController extends Controller
                     'payment_method' => $validated['payment_method'] ?? 'manual', 'payment_gateway' => $gateway,
                     'transaction_id' => $transactionId ?: $identity, 'status' => $paymentStatus,
                     'payment_type' => $validated['payment_type'] ?? 'new', 'payment_date' => $at,
-                    'expiry_date' => $subscription->end_at,
+                    'expiry_date' => $subscription->independentView()->end_at,
                     'meta' => ['identifier' => 'Manual subscription entry', 'device_token' => $device->device_token],
                 ]);
             } elseif ($isActive && $payment->status !== 'success') {
                 $payment->update(['subscription_id' => $subscription->id, 'status' => 'success',
-                    'expiry_date' => $subscription->end_at, 'payment_date' => $at]);
+                    'expiry_date' => $subscription->independentView()->end_at, 'payment_date' => $at]);
             }
             if ($isActive) {
                 DB::table('n_subscription_grants')->where('activation_key', $key)->whereNull('payment_id')->update(['payment_id' => $payment->id]);

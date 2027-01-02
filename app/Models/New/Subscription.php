@@ -26,9 +26,10 @@ class Subscription extends Model
         'whatsapp_reminder_days_left',
     ];
 
-    protected $hidden = ['expiry_mode'];
+    protected $hidden = ['expiry_mode', 'isp_access'];
 
     protected $casts = [
+        'isp_access' => 'array',
         'start_at' => 'datetime:F j, Y',
         'end_at' => 'datetime:F j, Y',
         'is_active' => 'boolean',
@@ -74,6 +75,33 @@ class Subscription extends Model
             ->whereHas('plan', function (Builder $planQuery) use ($deviceType) {
                 $planQuery->where('device_type', strtolower(trim($deviceType)));
             });
+    }
+
+    public function accessSnapshot(): array
+    {
+        return [
+            'plan_id' => $this->plan_id, 'start_at' => $this->start_at?->toDateTimeString(),
+            'end_at' => $this->end_at?->toDateTimeString(), 'expiry_mode' => $this->expiry_mode,
+            'is_active' => (bool) $this->is_active,
+        ];
+    }
+
+    public function independentView(): self
+    {
+        $copy = clone $this;
+        if ($this->isp_access !== null) {
+            $copy->forceFill(($this->isp_access['independent'] ?? []) + [
+                'is_active' => false, 'start_at' => now(), 'end_at' => now(),
+            ]);
+            $copy->unsetRelation('plan');
+        }
+        return $copy;
+    }
+
+    public function independentEndAt(): ?Carbon
+    {
+        $access = $this->independentView();
+        return $access->is_active ? $access->effectiveEndAt() : null;
     }
 
     public function scopeCurrentlyActive(Builder $query): Builder
@@ -136,7 +164,16 @@ class Subscription extends Model
     {
         \Illuminate\Support\Facades\DB::transaction(function () {
             app(\App\Services\SubscriptionLifecycleService::class)->lockAccount((string) $this->user_id);
-            self::whereKey($this->id)->lockForUpdate()->firstOrFail()->update(['is_active' => false]);
+            $current = self::whereKey($this->id)->lockForUpdate()->firstOrFail();
+            if ($current->isp_access !== null) {
+                $state = $current->isp_access;
+                $state['independent']['is_active'] = false;
+                foreach ($state['benefits'] as &$benefit) $benefit['is_active'] = false;
+                unset($benefit);
+                $current->forceFill(['isp_access' => $state]);
+            }
+            $current->is_active = false;
+            $current->save();
         }, 3);
     }
 }

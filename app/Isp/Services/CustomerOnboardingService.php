@@ -223,7 +223,8 @@ class CustomerOnboardingService
         }
 
         try {
-            $this->subscriptions->activateComplimentaryAccess($customer->fresh());
+            $access = $this->subscriptions->activateComplimentaryAccess($customer->fresh());
+            $activationError = $access['warning'] ?? null;
         } catch (Throwable $e) {
             report($e);
             $activationError = $e->getMessage();

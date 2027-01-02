@@ -22,12 +22,12 @@ class IspCustomerExpiryTest extends TestCase
         $this->assertSame('2026-10-31', Customer::initialExpiryDate()->toDateString());
     }
 
-    public function test_active_plan_is_extended_from_its_current_expiry_date(): void
+    public function test_active_plan_restarts_thirty_days_from_renewal(): void
     {
         Carbon::setTestNow('2026-10-01 10:00:00');
         $customer = new Customer(['expires_at' => '2026-10-15']);
 
-        $this->assertSame('2026-11-14', $customer->nextExpiryDate()->toDateString());
+        $this->assertSame('2026-10-31', $customer->nextExpiryDate()->toDateString());
     }
 
     public function test_plan_expiring_today_is_still_extended_from_its_expiry_date(): void

@@ -149,6 +149,8 @@ class RedemptionService
         if ($code->type === 'subscription') {
             $subscription = Subscription::activeForUserAndDeviceType($userId, $deviceType)
                 ->with('plan')->orderByDesc('id')->lockForUpdate()->first();
+            $subscription = $subscription?->independentView();
+            if (! $subscription?->isActive()) $subscription = null;
             if ($subscription) {
                 if ($code->plan_id !== null && (int) $subscription->plan_id !== (int) $code->plan_id) {
                     throw ValidationException::withMessages(['device_type' => 'An active subscription can only be extended with the same plan.']);

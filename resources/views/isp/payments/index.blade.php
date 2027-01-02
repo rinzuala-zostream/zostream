@@ -22,12 +22,12 @@
     <section class="payment-entry-card">
         <div class="payment-section-head"><span>01</span><div><h3>Customer & payment</h3><p>Choose the subscriber and how the payment was received.</p></div></div>
         <div class="payment-fields">
-            <label class="payment-field full"><span>Customer</span><select id="paymentCustomer" name="customer_id" required><option value="">Search or choose a customer</option>@foreach($customers as $customer)<option value="{{ $customer->id }}" data-package-id="{{ $customer->package_id }}" data-package-ids='@json($customer->branch?->packages->pluck("id")->values() ?? [])' data-bandwidth-only="{{ $customer->branch?->isBandwidthOnly() ? '1' : '0' }}" data-branch="{{ $customer->branch?->name }}" data-operator-percentage="{{ $customer->branch?->isBandwidthOnly() ? 0 : ($customer->branch?->operator_percentage ?? config('services.zostream_subscription.operator_percentage', 20)) }}" data-ott-deduction="{{ $customer->branch?->isBandwidthOnly() ? 0 : ($customer->branch?->ott_deduction ?? 0) }}" @selected(old('customer_id', $selectedCustomer) == $customer->id)>{{ $customer->name }} · {{ $customer->username }}</option>@endforeach</select></label>
+            <label class="payment-field full"><span>Customer</span><select id="paymentCustomer" name="customer_id" required><option value="">Search or choose a customer</option>@foreach($customers as $customer)<option value="{{ $customer->id }}" data-package-id="{{ $customer->package_id }}" data-package-ids='@json($customer->branch?->packages->pluck("id")->values() ?? [])' data-phone="{{ $customer->phone }}" data-bandwidth-only="{{ $customer->branch?->isBandwidthOnly() ? '1' : '0' }}" data-branch="{{ $customer->branch?->name }}" data-operator-percentage="{{ $customer->branch?->isBandwidthOnly() ? 0 : ($customer->branch?->operator_percentage ?? config('services.zostream_subscription.operator_percentage', 20)) }}" data-ott-deduction="{{ $customer->branch?->isBandwidthOnly() ? 0 : ($customer->branch?->ott_deduction ?? 0) }}" @selected(old('customer_id', $selectedCustomer) == $customer->id)>{{ $customer->name }} · {{ $customer->username }}</option>@endforeach</select></label>
             <label class="payment-field full"><span>Package</span><select id="paymentPackage" name="package_id" required disabled><option value="">Select a customer first</option>@foreach($packages as $package)<option value="{{ $package->id }}" data-includes-zostream="{{ $package->includesZoStream() ? '1' : '0' }}" data-price="{{ $package->price }}" data-package="{{ $package->name }}">{{ $package->name }} · {{ $package->includesZoStream() ? 'With Zo Stream' : 'Internet only' }} · ₹{{ number_format($package->price, 0) }} · {{ \App\Isp\Models\Customer::ACCESS_PERIOD_DAYS }} days</option>@endforeach</select><small id="paymentPackageHelp">The customer's current package will be selected automatically.</small></label>
-            <input id="paymentMethod" type="hidden" name="method" value="cashfree">
+            <label class="payment-field full"><span>Payment method</span><select id="paymentMethod" name="method"><option value="cashfree">Cashfree checkout</option><option value="cash">Cash received</option><option value="upi">UPI received</option><option value="bank">Bank transfer received</option><option value="card">Card payment received</option></select><small>For a payment already received, select its method to record it without checkout.</small></label>
             <label class="payment-field full"><span>Notes</span><textarea name="notes" placeholder="Add an optional note for this collection">{{ old('notes') }}</textarea></label>
         </div>
-        <div class="renew-card"><i>↻</i><span><strong>Automatic 30-day renewal</strong><small>An active plan extends from its current expiry date; an expired plan starts again from today. The customer is activated and synced with RADIUS after successful payment.</small></span></div>
+        <div class="renew-card"><i>↻</i><span><strong>Automatic 30-day renewal</strong><small>Every activation or renewal starts a new 30-day period from today. The customer is activated and synced with RADIUS after successful payment.</small></span></div>
     </section>
 
     <aside class="payment-calculation-card">
@@ -136,6 +136,7 @@
             <div><dt>OTT added back</dt><dd id="confirmOttAdded"></dd></div>
             <div class="total"><dt>Cashfree amount</dt><dd id="confirmPayable"></dd></div>
         </dl>
+        <p id="streamPhoneWarning" class="alert warning" hidden>No valid customer phone. You can continue with a manual payment; Zo Stream Mobile/TV will not activate.</p>
         <p class="confirmation-note">OTT deduction applies only to packages with Zo Stream when configured for the branch. Internet only packages use the full package amount for sharing.</p>
         <div class="confirmation-actions">
             <button class="button secondary" value="cancel">Cancel</button>
@@ -244,6 +245,7 @@
         refresh();
     });
     packageSelect.addEventListener('change', refresh);
+    method.addEventListener('change', refresh);
     refreshPackages();
     refresh();
 
@@ -314,6 +316,7 @@
             if (element) element.parentElement.hidden = bandwidthOnly;
         });
         document.querySelector('.confirmation-note').hidden = bandwidthOnly;
+        document.getElementById('streamPhoneWarning').hidden = packageSelect.selectedOptions[0]?.dataset.includesZostream === '0' || (option?.dataset.phone || '').replace(/\D/g, '').slice(-10).length === 10;
         const wifiPercentage = 100 - operatorPercentage;
         document.getElementById('confirmCustomer').textContent = option.textContent.trim();
         document.getElementById('confirmPackage').textContent = packageSelect.selectedOptions[0]?.dataset.package || 'No package';

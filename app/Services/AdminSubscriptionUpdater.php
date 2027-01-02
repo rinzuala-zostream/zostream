@@ -21,6 +21,9 @@ class AdminSubscriptionUpdater
             // Serialize admin switches for the account, including different source subscriptions.
             UserModel::where('uid', $userId)->lockForUpdate()->first();
             $subscription = Subscription::lockForUpdate()->findOrFail($id);
+            if (! empty($subscription->isp_access['independent'])) {
+                $subscription->forceFill($subscription->isp_access['independent']);
+            }
             $oldPlan = $subscription->plan;
             $errorField = isset($attributes['device_type']) ? 'device_type' : 'plan_id';
             if (isset($attributes['device_type'])) {
@@ -70,12 +73,16 @@ class AdminSubscriptionUpdater
                 $attributes['expiry_mode'] = 'instant';
             }
             $subscription->fill($attributes);
-            $revoke = $switching || ! $subscription->isActive();
             $subscription->save();
+            $subscription->unsetRelation('plan');
+            if ($subscription->isp_access !== null && $oldPlan?->device_type !== $type) {
+                app(\App\Isp\Services\SharedSubscriptionAccess::class)->moveBenefitsForDeviceSwitch($subscription, $oldPlan->device_type);
+            }
             $lifecycle->record($subscription, hash('sha256', (string) \Illuminate\Support\Str::uuid()),
                 'admin', 'manual_adjustment', null, $subscription->start_at, $previousExpiry, null,
                 'Authorized admin edit by '.($adminUserId ?? 'unknown'));
 
+            $revoke = $switching || ! $subscription->isActive();
             if ($revoke) {
                 // Existing tokens fail their next heartbeat; retain records for playback history.
                 ActiveStream::where('subscription_id', $id)->where('status', 'active')

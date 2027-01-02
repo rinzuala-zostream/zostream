@@ -3,7 +3,6 @@
 namespace App\Isp\Http\Controllers;
 
 use App\Http\Controllers\CashFreeController;
-use App\Http\Controllers\New\PaymentController as ZoStreamPaymentController;
 use App\Isp\Models\Customer;
 use App\Isp\Models\CustomerOnboarding;
 use App\Isp\Models\Package;
@@ -146,7 +145,7 @@ class PaymentController extends Controller
         $syncError = $this->renewCustomer($customer, $radius, $package);
 
         if ($syncError) {
-            return back()->with('warning', 'Payment was recorded and the customer renewed locally, but RADIUS sync failed: '.$syncError.' Use the customer Sync action to retry; do not record the payment again.');
+            return back()->with('warning', 'Payment was recorded and the customer renewed locally, but access sync needs attention: '.$syncError.' Use the customer Sync action to retry; do not record the payment again.');
         }
 
         return back()->with('success', 'Payment recorded; customer renewed for 30 days and synced with RADIUS.');
@@ -216,7 +215,6 @@ class PaymentController extends Controller
         Request $request,
         RadiusService $radius,
         CashFreeController $cashfree,
-        ZoStreamPaymentController $zostreamPayments,
     ): JsonResponse {
         $data = $request->validate([
             'checkout_id' => ['required', 'integer', 'exists:payment_checkouts,id'],
@@ -238,7 +236,6 @@ class PaymentController extends Controller
                 $gatewayPaymentId,
                 $status,
                 $radius,
-                $zostreamPayments,
             );
         } catch (Throwable $e) {
             report($e);
@@ -251,7 +248,7 @@ class PaymentController extends Controller
         if ($activationError) {
             session()->flash('warning', $message.' ZoStream subscription activation needs a retry: '.$activationError);
         } elseif ($syncError) {
-            session()->flash('warning', $message.' Customer renewed locally, but RADIUS sync failed: '.$syncError);
+            session()->flash('warning', $message.' Customer renewed locally, but access sync needs attention: '.$syncError);
         } else {
             session()->flash('success', $checkout->renew ? $message.' Customer renewed and synced with RADIUS.' : $message);
         }
@@ -267,7 +264,6 @@ class PaymentController extends Controller
         Request $request,
         RadiusService $radius,
         CashFreeController $cashfree,
-        ZoStreamPaymentController $zostreamPayments,
         CustomerOnboardingService $customerOnboarding,
     ): JsonResponse {
         $rawBody = $request->getContent();
@@ -360,7 +356,6 @@ class PaymentController extends Controller
                 $gatewayPaymentId,
                 $status,
                 $radius,
-                $zostreamPayments,
             );
         } catch (Throwable $e) {
             report($e);
@@ -435,7 +430,6 @@ class PaymentController extends Controller
         string $gatewayPaymentId,
         array $status,
         RadiusService $radius,
-        ZoStreamPaymentController $zostreamPayments,
     ): array {
         [$payment, $created] = DB::transaction(function () use ($checkout, $gatewayPaymentId, $status): array {
             $locked = PaymentCheckout::lockForUpdate()->findOrFail($checkout->id);
@@ -474,20 +468,31 @@ class PaymentController extends Controller
         });
 
         $activationError = null;
-        try {
-            if ($checkout->includes_zostream ?? true) {
-                $zostreamPayments->processExternalOrderPayments($checkout->external_order_id, 'cashfree');
-            }
-        } catch (Throwable $e) {
-            report($e);
-            $activationError = $e->getMessage();
-        }
-
         $syncError = null;
         if ($created && $checkout->renew) {
             $syncError = $this->renewCustomer($checkout->customer, $radius, $checkout->package);
+            $activationError = $checkout->customer->zoStreamError;
+        } elseif ($checkout->renew) {
+            // Retry synchronization without moving the already-paid expiry again.
+            $customer = $checkout->customer->fresh();
+            try {
+                $radius->syncCustomer($customer);
+                $activationError = $customer->zoStreamError;
+                $syncError = $customer->zoStreamWarning;
+            } catch (Throwable $e) {
+                report($e);
+                $syncError = $e->getMessage();
+            }
+        } else {
+            // A verified replay retries OTT without renewing internet a second time.
+            try {
+                $access = app(ZoStreamSubscriptionService::class)->activateComplimentaryAccess($checkout->customer->fresh());
+                $syncError = $access['warning'] ?? null;
+            } catch (Throwable $e) {
+                report($e);
+                $activationError = $e->getMessage();
+            }
         }
-
         return [
             'payment' => $payment,
             'created' => $created,
@@ -533,14 +538,7 @@ class PaymentController extends Controller
             'package_id' => $package->id,
             'expires_at' => $customer->nextExpiryDate(),
         ];
-        // Older expiry processing also changed status to suspended. Restore
-        // only those legacy rows; a genuine manual suspension must survive a
-        // plan renewal now that expiry and suspension are separate states.
-        if ($customer->status === 'suspended'
-            && $customer->expires_at
-            && $customer->expiry_suspended_for?->isSameDay($customer->expires_at)) {
-            $renewal['status'] = 'active';
-        }
+        $renewal['status'] = 'active';
         $customer->update($renewal);
         try {
             $radius->syncCustomer($customer);
@@ -550,7 +548,7 @@ class PaymentController extends Controller
             return $e->getMessage();
         }
 
-        return null;
+        return $customer->zoStreamWarning;
     }
 
     private function paymentAmounts(Customer $customer, Package $package): array

@@ -46,6 +46,8 @@ class SubscriptionLifecycleTest extends TestCase
             $t->string('status')->default('active'); $t->dateTime('last_activity')->nullable(); $t->timestamps();
         });
         (require database_path('migrations/2026_11_29_000001_add_subscription_lifecycle_ledger.php'))->up();
+        (require database_path('migrations/2027_01_02_000003_track_shared_isp_subscription_access.php'))->up();
+        (require database_path('migrations/2027_01_02_000002_index_isp_subscription_ownership.php'))->up();
         DB::table('user')->insert([['uid' => 'alice'], ['uid' => 'bob']]);
     }
 
@@ -383,6 +385,332 @@ class SubscriptionLifecycleTest extends TestCase
         $legacy=$controller->index(\Illuminate\Http\Request::create('/subscriptions','GET',['user_id'=>'alice','sort_by'=>'id','sort_direction'=>'asc']));
         $this->assertSame('November 26, 2026',$legacy->getData(true)['data']['data'][0]['start_at']);
         $this->assertArrayNotHasKey('access_status',$legacy->getData(true)['data']['data'][0]);
+    }
+
+    private function ispCustomer(?string $phone = '9876543210', int $id = 71): \App\Isp\Models\Customer
+    {
+        if (! Schema::hasColumn('user', 'auth_phone')) {
+            Schema::table('user', fn (Blueprint $t) => $t->string('auth_phone')->nullable());
+            DB::table('user')->where('uid', 'alice')->update(['auth_phone' => '9876543210']);
+        }
+        if (! Plan::find(22)) $this->plan(22, 30, 'mobile');
+        if (! Plan::find(24)) $this->plan(24, 30, 'tv');
+        $customer = new \App\Isp\Models\Customer([
+            'phone' => $phone, 'status' => 'active', 'expires_at' => today()->addDays(30),
+        ]);
+        $customer->id = $id;
+        $customer->setRelation('package', new \App\Isp\Models\Package(['includes_zostream' => true]));
+        return $customer;
+    }
+
+    public function test_isp_renewal_shares_one_row_and_suspension_restores_paid_access(): void
+    {
+        $customer = $this->ispCustomer();
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment($this->plan(23, 7), 'paid-before-isp'));
+        $paidSnapshot = $paid->accessSnapshot();
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $first = $service->activateComplimentaryAccess($customer);
+        $this->assertSame($paid->id, $first['subscriptions'][0]->id);
+        $this->assertDatabaseCount('n_subscriptions', 2); // One mobile and one TV.
+        $this->assertSame($paidSnapshot, $paid->fresh()->isp_access['independent']);
+        $this->assertSame(23, $paid->fresh()->plan_id);
+        $this->assertSame($customer->expires_at->toDateString(), $paid->fresh()->end_at->toDateString());
+        $customer->expires_at = today()->addDays(5);
+        $service->activateComplimentaryAccess($customer);
+        $this->assertSame($paidSnapshot, $paid->fresh()->accessSnapshot());
+        $customer->status = 'suspended';
+        $service->activateComplimentaryAccess($customer);
+        $this->assertTrue($paid->fresh()->isActive());
+        $this->assertSame($paidSnapshot, $paid->fresh()->accessSnapshot());
+        $this->assertFalse($first['subscriptions'][1]->fresh()->is_active);
+        $customer->status = 'active';
+        $customer->expires_at = today()->addDays(30);
+        $restored = $service->activateComplimentaryAccess($customer);
+        $this->assertSame($paid->id, $restored['subscriptions'][0]->id);
+        $this->assertDatabaseCount('n_subscriptions', 2);
+        $this->assertSame($paidSnapshot, $paid->fresh()->isp_access['independent']);
+    }
+
+    public function test_retail_purchase_after_isp_activation_reuses_the_row_without_buying_from_isp_expiry(): void
+    {
+        $customer = $this->ispCustomer();
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $owned = $service->activateComplimentaryAccess($customer)['subscriptions'];
+        $payment = $this->payment($this->plan(23, 7), 'paid-after-isp');
+        $paid = app(SubscriptionLifecycleService::class)->settle($payment);
+        $this->assertSame($owned[0]->id, $paid->id);
+        $this->assertSame(now()->addDays(7)->toDateTimeString(), $paid->independentView()->end_at->toDateTimeString());
+        $this->assertSame(now()->addDays(7)->toDateTimeString(), $payment->fresh()->expiry_date->toDateTimeString());
+        $this->assertDatabaseCount('n_subscriptions', 2);
+        $customer->expires_at = today()->subDay();
+        $service->activateComplimentaryAccess($customer);
+        $this->assertTrue($paid->fresh()->isActive());
+        $this->assertSame(23, $paid->fresh()->plan_id);
+        $this->assertFalse($owned[1]->fresh()->is_active);
+        $this->assertSame(now()->addDays(7)->toDateTimeString(), $paid->fresh()->end_at->toDateTimeString());
+    }
+
+    public function test_missing_phone_warns_and_removes_only_the_isp_benefit(): void
+    {
+        $customer = $this->ispCustomer();
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $owned = $service->activateComplimentaryAccess($customer)['subscriptions'];
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment($this->plan(23, 7), 'phone-removed'));
+        $paidSnapshot = $paid->independentView()->accessSnapshot();
+        $customer->phone = null;
+        $result = $service->activateComplimentaryAccess($customer);
+        $this->assertNotEmpty($result['warning']);
+        $this->assertSame([], $result['subscriptions']);
+        $this->assertTrue($owned[0]->fresh()->isActive());
+        $this->assertFalse($owned[1]->fresh()->is_active);
+        $this->assertSame($paidSnapshot, $paid->fresh()->accessSnapshot());
+        $this->assertFalse($paid->fresh()->isp_access['benefits'][$customer->id]['is_active']);
+    }
+
+    public function test_two_isp_customers_share_one_row_but_can_revoke_their_own_benefits(): void
+    {
+        $first = $this->ispCustomer();
+        $second = $this->ispCustomer(id: 72);
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $one = $service->activateComplimentaryAccess($first)['subscriptions'];
+        $two = $service->activateComplimentaryAccess($second)['subscriptions'];
+        $this->assertSame($one[0]->id, $two[0]->id);
+        $this->assertDatabaseCount('n_subscriptions', 2);
+        $first->status = 'suspended';
+        $service->activateComplimentaryAccess($first);
+        $this->assertTrue($one[0]->fresh()->isActive());
+        $this->assertFalse($one[0]->fresh()->isp_access['benefits'][71]['is_active']);
+        $this->assertTrue($one[0]->fresh()->isp_access['benefits'][72]['is_active']);
+        $second->setRelation('package', new \App\Isp\Models\Package(['includes_zostream' => false]));
+        $service->activateComplimentaryAccess($second);
+        $this->assertFalse($two[0]->fresh()->is_active);
+    }
+
+    public function test_radius_sync_keeps_internet_active_and_warns_when_phone_is_missing(): void
+    {
+        $customer = $this->ispCustomer();
+        Schema::create('customers', function (Blueprint $t): void {
+            $t->id(); $t->string('username'); $t->text('password'); $t->string('status'); $t->string('phone')->nullable();
+            $t->date('expires_at'); $t->string('mikrotik_id')->nullable();
+            $t->dateTime('last_synced_at')->nullable(); $t->timestamps();
+        });
+        foreach (['radcheck', 'radreply'] as $table) {
+            Schema::create($table, function (Blueprint $t): void {
+                $t->id(); $t->string('username'); $t->string('attribute'); $t->string('op'); $t->string('value');
+            });
+        }
+        $stored = \App\Isp\Models\Customer::withoutEvents(fn () => \App\Isp\Models\Customer::create([
+            'username' => 'isp-test', 'password' => 'secret', 'status' => 'active',
+            'expires_at' => today()->addDays(30),
+        ]));
+        $customer->exists = true;
+        $customer->id = $stored->id;
+        $customer->username = $stored->username;
+        $customer->password = 'secret';
+        $customer->setRelation('router', null);
+        $mikrotik = \Mockery::mock(\App\Isp\Services\MikroTikService::class);
+        $radius = new \App\Isp\Services\RadiusService($mikrotik);
+        $this->assertTrue($radius->syncCustomer($customer)['active']);
+        $owned = Subscription::where('user_id', 'alice')->get();
+        $this->assertCount(2, $owned);
+        $customer->phone = null;
+        $result = $radius->syncCustomer($customer);
+        $this->assertTrue($result['active']);
+        $this->assertNull($result['activation_error']);
+        $this->assertNotEmpty($customer->zoStreamWarning);
+        $this->assertDatabaseHas('radcheck', ['username' => 'isp-test', 'attribute' => 'Cleartext-Password']);
+        $this->assertFalse($owned[0]->fresh()->is_active);
+    }
+
+    public function test_unmixed_legacy_isp_access_can_be_deactivated_safely(): void
+    {
+        $customer = $this->ispCustomer();
+        $plan = Plan::findOrFail(22);
+        $legacy = app(SubscriptionLifecycleService::class)->grant('alice', $plan, 'isp_complimentary',
+            hash('sha256', 'isp:'.$customer->id.':22:'.$customer->expires_at->toDateTimeString()),
+            ['kind' => 'complimentary', 'end' => $customer->expires_at->copy()->endOfDay(), 'inclusive_end' => true]);
+        $customer->status = 'suspended';
+        app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $this->assertFalse($legacy->fresh()->is_active);
+        $this->assertDatabaseHas('n_subscription_grants', [
+            'subscription_id' => $legacy->id, 'source' => 'isp_customer:'.$customer->id, 'kind' => 'isp',
+        ]);
+    }
+
+    public function test_legacy_isp_benefit_merged_into_paid_access_is_never_deactivated(): void
+    {
+        $customer = $this->ispCustomer();
+        $plan = Plan::findOrFail(22);
+        $lifecycle = app(SubscriptionLifecycleService::class);
+        $paid = $lifecycle->settle($this->payment($plan, 'legacy-paid'));
+        $legacy = $lifecycle->grant('alice', $plan, 'isp_complimentary',
+            hash('sha256', 'isp:'.$customer->id.':22:'.$customer->expires_at->toDateTimeString()),
+            ['kind' => 'complimentary', 'end' => $customer->expires_at->copy()->endOfDay(), 'inclusive_end' => true]);
+        $this->assertSame($paid->id, $legacy->id);
+        $before = $paid->fresh()->getAttributes();
+        $customer->status = 'suspended';
+        app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $this->assertSame($before, $paid->fresh()->getAttributes());
+        $this->assertTrue($paid->fresh()->isActive());
+    }
+
+    public function test_independent_override_survives_isp_changes_on_the_same_row(): void
+    {
+        $customer = $this->ispCustomer();
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $owned = $service->activateComplimentaryAccess($customer)['subscriptions'][0];
+        app(SubscriptionLifecycleService::class)->record($owned, hash('sha256', 'independent-admin-override'), 'admin', 'manual',
+            null, $owned->start_at, $owned->effectiveEndAt());
+        $before = $owned->fresh()->accessSnapshot();
+        $customer->status = 'suspended';
+        $service->activateComplimentaryAccess($customer);
+        $this->assertSame($before, $owned->fresh()->accessSnapshot());
+        $customer->status = 'active';
+        $customer->expires_at = today()->addDays(7);
+        $renewed = $service->activateComplimentaryAccess($customer)['subscriptions'][0];
+        $this->assertSame($owned->id, $renewed->id);
+        $this->assertSame($before, $owned->fresh()->accessSnapshot());
+    }
+
+    public function test_subscription_api_prefers_paid_access_over_a_newer_isp_benefit(): void
+    {
+        $customer = $this->ispCustomer();
+        Schema::create('n_plan_features', function (Blueprint $t): void {
+            $t->id(); $t->unsignedBigInteger('plan_id'); $t->boolean('is_active');
+            $t->integer('sort_order'); $t->string('feature');
+        });
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment(Plan::findOrFail(22), 'api-paid'));
+        $this->travelTo(now()->addMinute());
+        app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $response = app(\App\Http\Controllers\New\SubscriptionController::class)->getByUser(
+            \Illuminate\Http\Request::create('/subscriptions/user/alice', 'GET', ['device_type' => 'mobile']), 'alice',
+        );
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame($paid->id, $response->getData(true)['id']);
+    }
+
+    public function test_removing_a_legacy_isp_phone_revokes_only_its_verified_isp_access(): void
+    {
+        $customer = $this->ispCustomer();
+        $customer->syncOriginalAttribute('phone');
+        $legacy = app(SubscriptionLifecycleService::class)->grant('alice', Plan::findOrFail(22), 'isp_complimentary',
+            hash('sha256', 'isp:'.$customer->id.':22:'.$customer->expires_at->toDateTimeString()),
+            ['kind' => 'complimentary', 'end' => $customer->expires_at->copy()->endOfDay(), 'inclusive_end' => true]);
+        $customer->phone = null;
+        $result = app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $this->assertNotEmpty($result['warning']);
+        $this->assertFalse($legacy->fresh()->is_active);
+    }
+
+    public function test_expired_paid_quality_falls_back_to_isp_and_then_access_expires(): void
+    {
+        $customer = $this->ispCustomer();
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment($this->plan(23, 7), 'paid-then-isp'));
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $service->activateComplimentaryAccess($customer);
+        $this->assertSame(23, $paid->fresh()->plan_id);
+        $this->travelTo(now()->addDays(8));
+        $this->artisan('isp:reconcile-streaming-access')->assertSuccessful();
+        $this->assertSame(22, $paid->fresh()->plan_id);
+        $this->assertTrue($paid->fresh()->isActive());
+        $this->travelTo(today()->addDays(23));
+        $this->artisan('isp:reconcile-streaming-access')->assertSuccessful();
+        $this->assertFalse($paid->fresh()->is_active);
+        $this->assertSame(0, Subscription::currentlyActive()->count());
+    }
+
+    public function test_paid_renewals_extend_only_paid_time_on_a_shared_row(): void
+    {
+        $customer = $this->ispCustomer();
+        $plan = $this->plan(23, 7);
+        $lifecycle = app(SubscriptionLifecycleService::class);
+        $paid = $lifecycle->settle($this->payment($plan, 'paid-first'));
+        app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $second = $lifecycle->settle($this->payment($plan, 'paid-second'));
+        $this->assertSame($paid->id, $second->id);
+        $this->assertSame(now()->addDays(14)->toDateTimeString(), $second->independentView()->end_at->toDateTimeString());
+        $this->assertSame($customer->expires_at->toDateString(), $second->end_at->toDateString());
+        $customer->status = 'suspended';
+        app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $this->assertSame(now()->addDays(14)->toDateTimeString(), $paid->fresh()->end_at->toDateTimeString());
+    }
+
+    public function test_admin_date_edit_keeps_paid_boundary_separate_from_isp_access(): void
+    {
+        $customer = $this->ispCustomer();
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment($this->plan(23, 7), 'admin-edit'));
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $service->activateComplimentaryAccess($customer);
+        $end = today()->addDays(3)->toDateString();
+        $updated = app(\App\Services\AdminSubscriptionUpdater::class)->update($paid->id, ['end_at' => $end]);
+        $this->assertSame($customer->expires_at->toDateString(), $updated->end_at->toDateString());
+        $this->assertSame($end, $updated->independentView()->end_at->toDateString());
+        $customer->status = 'suspended';
+        $service->activateComplimentaryAccess($customer);
+        $this->assertSame($end, $paid->fresh()->end_at->toDateString());
+        $this->assertTrue($paid->fresh()->isActive());
+    }
+
+    public function test_admin_device_switch_retains_isp_access_for_its_original_device_type(): void
+    {
+        $customer = $this->ispCustomer();
+        Schema::create('n_active_streams', function (Blueprint $t): void {
+            $t->id(); $t->unsignedBigInteger('subscription_id'); $t->string('status'); $t->dateTime('last_ping')->nullable();
+        });
+        Schema::create('n_stream_events', function (Blueprint $t): void {
+            $t->id(); $t->unsignedBigInteger('subscription_id'); $t->string('event_type'); $t->json('event_data'); $t->timestamps();
+        });
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment($this->plan(23, 7), 'admin-switch'));
+        $this->plan(40, 30, 'browser');
+        $service = app(\App\Isp\Services\ZoStreamSubscriptionService::class);
+        $service->activateComplimentaryAccess($customer);
+        $updated = app(\App\Services\AdminSubscriptionUpdater::class)->update($paid->id, ['plan_id' => 40]);
+        $this->assertSame(40, $updated->plan_id);
+        $this->assertSame(1, Subscription::activeForUserAndDeviceType('alice', 'mobile')->count());
+        $this->assertSame(1, Subscription::activeForUserAndDeviceType('alice', 'browser')->count());
+        $customer->status = 'suspended';
+        $service->activateComplimentaryAccess($customer);
+        $this->assertSame(0, Subscription::activeForUserAndDeviceType('alice', 'mobile')->count());
+        $this->assertTrue($updated->fresh()->isActive());
+    }
+
+    public function test_a_scheduled_paid_period_uses_the_same_row_as_immediate_isp_access(): void
+    {
+        $customer = $this->ispCustomer();
+        $paid = app(SubscriptionLifecycleService::class)->grant('alice', $this->plan(23, 7), 'manual',
+            hash('sha256', 'future-paid'), ['kind' => 'manual', 'start' => now()->addDays(2), 'end' => now()->addDays(9)]);
+        $before = $paid->accessSnapshot();
+        $this->assertFalse($paid->isActive());
+        $subscriptions = app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer)['subscriptions'];
+        $this->assertSame($paid->id, $subscriptions[0]->id);
+        $this->assertDatabaseCount('n_subscriptions', 2);
+        $this->assertSame(22, $paid->fresh()->plan_id);
+        $this->assertTrue($paid->fresh()->isActive());
+        $this->assertSame($before, $paid->fresh()->isp_access['independent']);
+        $this->travelTo(now()->addDays(3));
+        $this->artisan('isp:reconcile-streaming-access')->assertSuccessful();
+        $this->assertSame(23, $paid->fresh()->plan_id);
+        $this->assertSame(1, Subscription::activeForUserAndDeviceType('alice', 'mobile')->count());
+    }
+
+    public function test_older_separate_isp_rows_are_consolidated_without_losing_other_customer_benefits(): void
+    {
+        $customer = $this->ispCustomer();
+        $paid = app(SubscriptionLifecycleService::class)->settle($this->payment($this->plan(23, 7), 'before-collapse'));
+        $before = $paid->accessSnapshot();
+        $legacy = Subscription::create(['user_id' => 'alice', 'plan_id' => 22, 'start_at' => today(),
+            'end_at' => today()->addDays(30)->endOfDay(), 'is_active' => true]);
+        app(SubscriptionLifecycleService::class)->record($legacy, hash('sha256', 'old-separate-isp'),
+            'isp_customer:72', 'isp', null, today(), null);
+        $subscriptions = app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer)['subscriptions'];
+        $this->assertSame($paid->id, $subscriptions[0]->id);
+        $this->assertSame(1, Subscription::activeForUserAndDeviceType('alice', 'mobile')->count());
+        $this->assertFalse($legacy->fresh()->is_active);
+        $this->assertSame($before, $paid->fresh()->isp_access['independent']);
+        $customer->status = 'suspended';
+        app(\App\Isp\Services\ZoStreamSubscriptionService::class)->activateComplimentaryAccess($customer);
+        $this->assertTrue($paid->fresh()->isp_access['benefits'][72]['is_active']);
+        $this->assertTrue($paid->fresh()->isActive());
     }
 
 }

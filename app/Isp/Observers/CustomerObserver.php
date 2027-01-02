@@ -14,6 +14,7 @@ class CustomerObserver
         'router_id',
         'branch_id',
         'package_id',
+        'phone',
         'username',
         'password',
         'status',
@@ -29,7 +30,7 @@ class CustomerObserver
                 || (float) $customer->package->price <= 0) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['package_id' => 'Select a payable active package and a configured parent partner.']);
             }
-            $customer->expires_at = today()->addDays(Customer::ACCESS_PERIOD_DAYS - 1);
+            $customer->expires_at ??= Customer::initialExpiryDate();
         }
     }
 

@@ -371,7 +371,7 @@ class IspPaymentCollectionsTest extends TestCase
             );
     }
 
-    public function test_renewal_does_not_clear_a_manual_suspension(): void
+    public function test_renewal_activates_service_for_thirty_days_from_today(): void
     {
         $packageId = DB::table('packages')->insertGetId([
             'name' => 'Home 30',
@@ -401,11 +401,11 @@ class IspPaymentCollectionsTest extends TestCase
         $radius = Mockery::mock(RadiusService::class);
         $radius->shouldReceive('syncCustomer')->once()
             ->with(Mockery::on(fn (Customer $customer): bool => $customer->id === $customerId
-                && $customer->status === 'suspended'), false)
+                && $customer->status === 'active'), false)
             ->andReturn(['active' => false, 'disconnected' => 0]);
         $radius->shouldReceive('syncCustomer')->once()
             ->with(Mockery::on(fn (Customer $customer): bool => $customer->id === $customerId
-                && $customer->status === 'suspended'))
+                && $customer->status === 'active'))
             ->andReturn(['active' => false, 'disconnected' => 0]);
         $this->app->instance(RadiusService::class, $radius);
 
@@ -417,10 +417,10 @@ class IspPaymentCollectionsTest extends TestCase
 
         $this->assertDatabaseHas('customers', [
             'id' => $customerId,
-            'status' => 'suspended',
+            'status' => 'active',
         ]);
         $this->assertSame(
-            today()->addDays(35)->toDateString(),
+            today()->addDays(30)->toDateString(),
             Customer::findOrFail($customerId)->expires_at->toDateString(),
         );
     }
@@ -489,9 +489,9 @@ class IspPaymentCollectionsTest extends TestCase
                 'customerSummary' => ['active' => 0, 'needs_attention' => 1], 'routers' => collect(), 'branches' => collect([$branch]),
             ]);
             if ($type === 'bandwidth_only') {
-                $view->assertSee('Activate / Set expiry')->assertDontSee('Collect payment')->assertDontSee(route('isp.payments.index', ['customer' => $customer]));
+                $view->assertSee('Activate / Renew')->assertDontSee('Collect payment')->assertDontSee(route('isp.payments.index', ['customer' => $customer]));
             } else {
-                $view->assertSee('Collect payment')->assertSee('Collect payment to restore access')->assertDontSee('Activate / Set expiry');
+                $view->assertSee('Collect payment')->assertSee('Collect payment to restore access')->assertDontSee('Activate / Renew');
             }
         }
     }

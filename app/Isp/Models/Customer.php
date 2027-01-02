@@ -17,6 +17,10 @@ class Customer extends Model
 
     public bool $partnerServiceRenewal = false;
 
+    public ?string $zoStreamWarning = null;
+
+    public ?string $zoStreamError = null;
+
     protected $fillable = ['router_id', 'package_id', 'branch_id', 'name', 'phone', 'address', 'router_device_condition', 'aadhaar_front_path', 'aadhaar_back_path', 'aadhaar_qr_verified_at', 'username', 'password', 'status', 'expires_at', 'wifi_reminder_sent_for', 'expiry_suspended_for', 'mikrotik_id', 'last_synced_at'];
 
     protected $hidden = ['password', 'aadhaar_front_path', 'aadhaar_back_path'];
@@ -63,10 +67,6 @@ class Customer extends Model
 
     public function nextExpiryDate(): Carbon
     {
-        $base = $this->expires_at?->greaterThanOrEqualTo(today())
-            ? $this->expires_at->copy()
-            : today();
-
-        return $base->addDays(self::ACCESS_PERIOD_DAYS);
+        return self::initialExpiryDate();
     }
 }

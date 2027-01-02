@@ -20,6 +20,10 @@ class IspCashfreeWebhookTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->mock(\App\Isp\Services\ZoStreamSubscriptionService::class)
+            ->shouldReceive('activateComplimentaryAccess')->andReturn([]);
+        $this->app->make(\App\Isp\Services\ZoStreamSubscriptionService::class)
+            ->shouldReceive('phoneWarning')->andReturn(null);
 
         config()->set('cashfree.env', 'SANDBOX');
         config()->set('cashfree.sandbox_client_secret', 'cashfree-webhook-secret');
@@ -194,10 +198,7 @@ class IspCashfreeWebhookTest extends TestCase
             ],
         ]));
         $zostream = $this->mock(ZoStreamPaymentController::class);
-        $zostream->shouldReceive('processExternalOrderPayments')
-            ->twice()
-            ->with('isp_cashfree_webhook_1', 'cashfree')
-            ->andReturn([]);
+        $zostream->shouldNotReceive('processExternalOrderPayments');
 
         $first = $this->sendSignedWebhook();
         $first->assertOk()->assertJsonPath('already_processed', false);
@@ -214,7 +215,7 @@ class IspCashfreeWebhookTest extends TestCase
     public function test_internet_only_webhook_skips_activation_on_first_payment_and_retry(): void
     {
         PaymentCheckout::query()->update(['includes_zostream' => false, 'renew' => true]);
-        $this->mock(RadiusService::class)->shouldReceive('syncCustomer')->twice()
+        $this->mock(RadiusService::class)->shouldReceive('syncCustomer')->times(3)
             ->andReturn(['active' => true, 'disconnected' => 0]);
         $cashfree = $this->mock(CashFreeController::class);
         $cashfree->shouldReceive('checkPayment')->twice()->andReturn(response()->json([

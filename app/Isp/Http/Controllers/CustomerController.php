@@ -309,8 +309,25 @@ class CustomerController extends Controller
                 $newPaths[] = $data[$column];
             }
         }
+        if ($request->input('status') === 'active'
+            && ($customer->status !== 'active' || $customer->expires_at?->lt(today())) && ! $customer->branch?->isSubBranch()
+            && (! $request->filled('expires_at') || $request->input('expires_at') === $customer->expires_at?->toDateString())) {
+            $data['expires_at'] = Customer::initialExpiryDate()->toDateString();
+        }
+        $activatePartner = $request->input('status') === 'active' && $customer->branch?->isSubBranch()
+            && $customer->status !== 'active';
+        if ($activatePartner) {
+            $data['status'] = $customer->status;
+        }
         try {
-            $customer->update($data);
+            DB::transaction(function () use (&$customer, $data, $activatePartner, $request): void {
+                $customer->update($data);
+                if ($activatePartner) {
+                    $customer = app(\App\Isp\Services\PartnerSharingService::class)->renew(
+                        $customer, $customer->package, (string) \Illuminate\Support\Str::uuid(), $request->user()->id,
+                    );
+                }
+            });
             Storage::disk('local')->delete(array_filter($oldPaths));
         } catch (Throwable $e) {
             Storage::disk('local')->delete($newPaths);
@@ -486,23 +503,28 @@ class CustomerController extends Controller
     {
         $this->ensureCustomerAccess(request(), $customer);
 
-        if ($customer->expires_at?->lt(today()) && $customer->branch?->isSubBranch()) {
-            return to_route('isp.partners.index')->with('warning', 'Renew the service period before restoring an expired customer.');
-        }
-        if ($customer->expires_at?->lt(today()) && $customer->branch?->isBandwidthOnly()) {
-            return to_route('isp.customers.edit', $customer)->with('warning', 'Set a valid expiry date and activate this customer. No customer payment is required.');
-        }
-
-        if ($customer->expires_at?->lt(today())) {
-            return redirect()->route('isp.customers.index')->with(
-                'warning',
-                'This customer is expired. Record a payment/renewal or move the expiry date before activating PPPoE.'
+        $activating = $customer->status !== 'active' || $customer->expires_at?->lt(today());
+        if ($activating && $customer->branch?->isSubBranch()) {
+            $customer = app(\App\Isp\Services\PartnerSharingService::class)->renew(
+                $customer, $customer->package, (string) \Illuminate\Support\Str::uuid(), request()->user()->id,
             );
+        } else {
+            $customer->update($activating
+                ? ['status' => 'active', 'expires_at' => Customer::initialExpiryDate()]
+                : ['status' => 'suspended']);
         }
-
-        $customer->update(['status' => $customer->status === 'active' ? 'suspended' : 'active']);
 
         return $this->syncAndRedirect($customer, $radius, ucfirst($customer->status));
+    }
+
+    public function renew(Request $request, Customer $customer, RadiusService $radius): RedirectResponse
+    {
+        $this->ensureCustomerAccess($request, $customer);
+        abort_unless($customer->branch?->isBandwidthOnly(), 403);
+        $data = $request->validate(['expires_at' => ['nullable', 'date', 'after_or_equal:today']]);
+        $customer->update(['status' => 'active', 'expires_at' => $data['expires_at'] ?? Customer::initialExpiryDate()]);
+
+        return $this->syncAndRedirect($customer, $radius, 'Customer activated/renewed');
     }
 
     private function syncAndRedirect(
@@ -515,6 +537,9 @@ class CustomerController extends Controller
 
         try {
             $radius->syncCustomer($customer);
+            if ($customer->zoStreamWarning) {
+                return redirect()->to($redirectTo)->with('warning', $message.' and synced with RADIUS. '.$customer->zoStreamWarning);
+            }
 
             return redirect()->to($redirectTo)->with('success', $message.' and synced with RADIUS.');
         } catch (Throwable $e) {
@@ -770,7 +795,7 @@ class CustomerController extends Controller
             'package_id' => ['required', 'exists:packages,id'],
             'name' => ['required', 'string', 'max:150'],
             'phone' => [
-                $customer ? 'nullable' : 'required',
+                'nullable',
                 'string',
                 'max:30',
                 function (string $attribute, mixed $value, \Closure $fail) use ($customer): void {
@@ -791,7 +816,7 @@ class CustomerController extends Controller
             ],
             'password' => [$customer ? 'nullable' : 'required', 'string', 'max:255'],
             'status' => ['required', Rule::in(['active', 'suspended', 'expired'])],
-            'expires_at' => ($request->user()->isAdmin() || $request->user()->branch?->isBandwidthOnly())
+            'expires_at' => ($request->user()->isAdmin() || $request->user()->branch?->isBandwidthOnly() || $request->user()->branch?->isSubBranch())
                 ? ['nullable', 'date']
                 : ['prohibited'],
             'router_device_condition' => ['required', Rule::in(['old', 'new'])],
@@ -822,15 +847,16 @@ class CustomerController extends Controller
             if ($customer && (int) $customer->branch_id !== (int) ($data['branch_id'] ?? null)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['branch_id' => 'Customers cannot be moved into or out of a sub-branch. Retain their service history and create a new customer instead.']);
             }
-            if ($request->filled('expires_at') || $request->input('status') === 'expired') {
+            if (($customer && $request->filled('expires_at')) || $request->input('status') === 'expired') {
                 throw \Illuminate\Validation\ValidationException::withMessages(['expires_at' => 'Use partner service renewal to extend validity, or suspend access to stop a customer.']);
             }
             if ($customer && (int) $data['package_id'] !== (int) $customer->package_id) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['package_id' => 'Change the package through partner service renewal so its value is recorded.']);
             }
-            unset($data['expires_at']);
-            if (! $customer) {
-                $data['expires_at'] = today()->addDays(Customer::ACCESS_PERIOD_DAYS - 1)->toDateString();
+            if ($customer) {
+                unset($data['expires_at']);
+            } else {
+                $data['expires_at'] = $data['expires_at'] ?? Customer::initialExpiryDate()->toDateString();
             }
         }
 

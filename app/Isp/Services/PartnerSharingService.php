@@ -24,7 +24,7 @@ class PartnerSharingService
             if (ServicePeriod::where('customer_id', $locked->id)->exists()) {
                 return;
             }
-            $end = today()->addDays(Customer::ACCESS_PERIOD_DAYS - 1);
+            $end = $locked->expires_at ?? Customer::initialExpiryDate();
             $locked->expires_at = $end;
             $locked->saveQuietly();
             $customer->expires_at = $end;
@@ -32,9 +32,9 @@ class PartnerSharingService
         });
     }
 
-    public function renew(Customer $customer, Package $package, string $requestKey, ?int $actorId): Customer
+    public function renew(Customer $customer, Package $package, string $requestKey, ?int $actorId, ?string $expiresAt = null): Customer
     {
-        return DB::transaction(function () use ($customer, $package, $requestKey, $actorId): Customer {
+        return DB::transaction(function () use ($customer, $package, $requestKey, $actorId, $expiresAt): Customer {
             $locked = Customer::lockForUpdate()->findOrFail($customer->id);
             $existing = ServicePeriod::where('request_key', $requestKey)->first();
             if ($existing) {
@@ -50,15 +50,16 @@ class PartnerSharingService
             if ($locked->expires_at?->gte(today()) && (int) $locked->package_id !== $package->id) {
                 throw ValidationException::withMessages(['package_id' => 'An active service must finish before renewing with a different package.']);
             }
-            // An active period ends inclusively; the next one starts on the following day.
-            $hasPeriod = ServicePeriod::where('customer_id', $locked->id)->exists();
-            $start = $hasPeriod && $locked->expires_at?->gte(today()) ? $locked->expires_at->copy()->addDay() : today();
-            $end = $start->copy()->addDays(Customer::ACCESS_PERIOD_DAYS - 1);
+            $start = today();
+            $end = $expiresAt ? Carbon::parse($expiresAt)->startOfDay() : Customer::initialExpiryDate();
+            if ($end->lt($start)) {
+                throw ValidationException::withMessages(['expires_at' => 'Expiry cannot be before today.']);
+            }
             $locked->package_id = $package->id;
             $locked->setRelation('package', $package);
             $this->record($locked, $start, $end, $actorId, $requestKey);
             $locked->expires_at = $end;
-            // Manual suspension survives renewal; only the explicit restore action clears it.
+            $locked->status = 'active';
             $locked->partnerServiceRenewal = true;
             $locked->save();
             $locked->partnerServiceRenewal = false;
@@ -77,7 +78,7 @@ class PartnerSharingService
         }
         $value = (int) round((float) $package->price * 100);
         $parent = (int) round($value * (float) $branch->parent_share_percentage / 100);
-        $period = ServicePeriod::firstOrCreate(['customer_id' => $customer->id, 'ends_on' => $end->toDateString()], [
+        $period = ServicePeriod::create(['customer_id' => $customer->id, 'ends_on' => $end->toDateString(),
             'parent_branch_id' => $branch->parent_branch_id, 'branch_id' => $branch->id,
             'created_by' => $actorId, 'customer_name' => $customer->name, 'username' => $customer->username,
             'package_name' => $package->name, 'request_key' => $requestKey,
